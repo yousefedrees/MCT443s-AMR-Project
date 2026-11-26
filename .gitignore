@@ -1,0 +1,33 @@
+# ROS 2 / colcon
+build/
+install/
+log/
+*.bag
+*.db3
+*.mcap
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# MATLAB / Simulink
+*.asv
+*.autosave
+*.slxc
+slprj/
+codegen/
+
+# ESP32 / PlatformIO / Arduino
+.pio/
+*.elf
+*.bin
+*.hex
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
