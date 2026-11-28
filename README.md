@@ -1,10 +1,10 @@
 # MCT443s Autonomous Mobile Robot (AMR) Project
 
-> **Course:** MCT443s Design of Autonomous Systems  
-> **Team Size:** 8 Students (4 Subteams · 3 ROS 2 + 5 Specialists)  
-> **Platform:** Differential Drive (~17 cm H, ≤ 30 cm W, target 22–26 cm) · Raspberry Pi 4 (4GB) + ESP32  
-> **Sensors:** OV5647 5MP 130° CSI Camera · 1× VL53L1X 1D ToF LiDAR (narrowed SPAD ROI) · I2C IMU · Quadrature Wheel Encoders  
-> **Software Stack:** Ubuntu 24.04 · ROS 2 Jazzy Jalisco · Gazebo Sim 8.15 (Harmonic) · MATLAB/Simulink (Bonus)  
+> **Course:** MCT443s Design of Autonomous Systems
+> **Team Size:** 8 Students (4 Subteams · 3 ROS 2 + 5 Specialists)
+> **Platform:** Differential Drive (~17 cm H, ≤ 30 cm W, target 22–26 cm) · Raspberry Pi 4 (4GB) + ESP32
+> **Sensors:** OV5647 5MP 130° CSI Camera · 1× VL53L1X 1D ToF LiDAR (narrowed SPAD ROI) · I2C IMU · Quadrature Wheel Encoders
+> **Software Stack:** Ubuntu 24.04 · ROS 2 Jazzy Jalisco · Gazebo Sim 8.15 (Harmonic) · MATLAB/Simulink (Bonus)
 > **Visibility Policy (Section 9.2):** Keep this repository **Private** until the Week 15 submission deadline, then switch to **Public** at submission.
 
 ---
@@ -69,16 +69,14 @@ Safety Watchdog:        If no valid CMD packet received for > 300 ms -> PWM = 0 
 
 ---
 
-## Git Workflow
+## Git & Multi-Workspace Setup Rules
 
-1. **Never push untested work directly to `main`.**
-2. Work on your subteam branch (or a feature branch off it) and open a Pull Request to `main` with the matching subteam label and milestone (`M1`–`M5`).
-3. On Raspberry Pi 4, place an empty `COLCON_IGNORE` file inside `ros2_ws/src/amr_sim/` before running `colcon build`.
-
----
+1. **Clone into a path without spaces** (e.g., `~/MCT443s-AMR-Project`).
+2. **Never push directly to `main`.** Use your subteam branch and merge via Pull Request.
+3. **Avoid ROS 2 underlay conflicts (one terminal = one workspace):** Keep only `/opt/ros/jazzy/setup.bash` in `~/.bashrc` (do not auto-source another workspace), add `alias ws_amr='source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash'`, build with `colcon build --symlink-install` in a fresh terminal, then run `ws_amr` in each terminal using AMR nodes/topics.
+4. **Raspberry Pi 4:** Create `touch ~/MCT443s-AMR-Project/ros2_ws/src/amr_sim/COLCON_IGNORE` before building.
 
 ## How to Build & Run *(To Be Populated)*
-
-- **ROS 2 Jazzy + Gazebo Harmonic Simulation (Laptop):** *(Commands will be added in Week 11–12)*
-- **Raspberry Pi 4 + ESP32 Hardware Deployment:** *(Commands will be added in Week 11–13)*
-- **MATLAB/Simulink Bonus Models:** *(Instructions will be added in Week 11–12)*
+- **Simulation (Laptop):** *(Weeks 11–12)*
+- **Hardware (RPi 4 + ESP32):** *(Weeks 11–13)*
+- **MATLAB/Simulink Bonus:** *(Weeks 11–12)*
