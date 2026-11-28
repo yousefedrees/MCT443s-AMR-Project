@@ -1,0 +1,7 @@
+# Placeholder Safe Mode controller parameters (Run 1: guaranteed 0 tape touches)
+# TODO(M6, M3): Populate tuned Stanley/PID gains and moderate cruise speed.
+control_node:
+  ros__parameters:
+    mode: "safe"
+    v_cruise: 0.50
+    v_switch: 0.30

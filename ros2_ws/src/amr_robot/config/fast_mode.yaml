@@ -1,0 +1,7 @@
+# Placeholder Fast Mode controller parameters (Runs 2-3: Top-5 Speed Bonus)
+# TODO(M6, M3): Populate tuned high-speed profile after Safe Mode validation in W13.
+control_node:
+  ros__parameters:
+    mode: "fast"
+    v_cruise: 0.90
+    v_switch: 0.45

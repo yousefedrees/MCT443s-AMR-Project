@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>amr_sim</name>
+  <version>0.1.0</version>
+  <description>Gazebo Harmonic simulation worlds, bridge config, and launch files for the MCT443s AMR (Laptop Only — use COLCON_IGNORE on Raspberry Pi 4).</description>
+  <maintainer email="yousefedrees2004@gmail.com">Yousef Edrees</maintainer>
+  <license>MIT</license>
+
+  <exec_depend>amr_robot</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

@@ -1,0 +1,5 @@
+# Placeholder OV5647 130-deg CSI camera intrinsic calibration (Subteam B: M5)
+# TODO(M5): Populate camera_matrix & distortion_coefficients from checkerboard calibration.
+image_width: 320
+image_height: 240
+camera_name: "ov5647_csi"

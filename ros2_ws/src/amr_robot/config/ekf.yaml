@@ -1,0 +1,7 @@
+# Placeholder robot_localization EKF configuration (Subteam A: M4 + M1)
+# TODO(M4, M1): Configure /wheel/odom_raw + /imu/data_raw fusion and Q/R covariances.
+ekf_filter_node:
+  ros__parameters:
+    frequency: 50.0
+    two_d_mode: true
+    publish_tf: true

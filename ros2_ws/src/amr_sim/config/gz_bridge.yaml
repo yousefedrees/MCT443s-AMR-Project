@@ -1,0 +1,3 @@
+# Placeholder ros_gz_bridge YAML configuration (Subteam A: M1)
+# TODO(M1): Bridge /cmd_vel, /wheel/odom_raw, /imu/data_raw, /camera/image_raw, /tof/range, /clock.
+[]
