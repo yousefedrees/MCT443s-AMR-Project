@@ -43,6 +43,7 @@ def generate_launch_description() -> LaunchDescription:
     robot_share = get_package_share_directory('amr_robot')
     robot_share_parent = os.path.dirname(robot_share)
     sim_share = get_package_share_directory('amr_sim')
+    sim_share_parent = os.path.dirname(sim_share)
     ros_gz_sim_share = get_package_share_directory('ros_gz_sim')
 
     xacro_file = os.path.join(sim_share, 'urdf', 'amr_gz.urdf.xacro')
@@ -53,9 +54,8 @@ def generate_launch_description() -> LaunchDescription:
     spawn_z = LaunchConfiguration('spawn_z')
 
     existing_gz_path = os.environ.get('GZ_SIM_RESOURCE_PATH', '')
-    gz_resource_path = (
-        f'{robot_share_parent}:{existing_gz_path}' if existing_gz_path else robot_share_parent
-    )
+    gz_paths = [p for p in [robot_share_parent, sim_share_parent, existing_gz_path] if p]
+    gz_resource_path = ':'.join(dict.fromkeys(gz_paths))
 
     robot_description = ParameterValue(
         Command(['xacro ', xacro_file, ' camera_tilt_deg:=', camera_tilt_deg]),

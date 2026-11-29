@@ -3,11 +3,12 @@
   MCT443s AMR — Task 1: Lane Following World (Gazebo Harmonic / SDF 1.9)
 
   Geometry (ROS REP-103: +X forward, +Y left, +Z up):
+    - Indoor robotics testing hall: 16.0 m (X in [-2.0, 14.0]) x 5.2 m (Y in [-2.4, +2.8])
     - Single straight lane: 10.0 m long (x in [0.0, 10.0] m, with 0.20 m lead-in/out)
     - Lane width: 0.40 m center-to-center (right tape at y = -0.20 m, left tape at y = +0.20 m)
     - Lane tape: solid 0.02 m wide matte black electrical tape (visual-only, no collision step)
     - Robot spawn: x = 0.0, y = 0.0, yaw = 0.0 (centered in lane)
-    - External start (green, x = 0.0) & finish (red, x = 10.0) side markers outside lane
+    - External start (green, x = 0.0) & finish (red, x = 10.0) side markers + Finish Arch at x = 10.15 m
 -->
 <sdf version="1.9">
   <world name="task1_lane_world">
@@ -27,27 +28,54 @@
     <gravity>0 0 -9.81</gravity>
 
     <scene>
-      <ambient>0.65 0.65 0.65 1</ambient>
-      <background>0.82 0.88 0.95 1</background>
+      <ambient>0.68 0.68 0.68 1</ambient>
+      <background>0.84 0.89 0.94 1</background>
       <shadows>true</shadows>
       <grid>false</grid>
     </scene>
 
-    <light type="directional" name="sun">
+    <!-- Main overhead directional illumination -->
+    <light type="directional" name="hall_overhead_sun">
       <cast_shadows>true</cast_shadows>
-      <pose>5 0 10 0 0 0</pose>
-      <diffuse>0.85 0.85 0.85 1</diffuse>
-      <specular>0.15 0.15 0.15 1</specular>
+      <pose>5 0 8 0 0 0</pose>
+      <diffuse>0.75 0.75 0.74 1</diffuse>
+      <specular>0.12 0.12 0.12 1</specular>
       <attenuation>
-        <range>1000</range>
+        <range>100</range>
         <constant>0.9</constant>
         <linear>0.01</linear>
         <quadratic>0.001</quadratic>
       </attenuation>
-      <direction>-0.3 0.2 -0.9</direction>
+      <direction>-0.15 0.10 -0.98</direction>
     </light>
 
-    <!-- Light matte indoor hall floor -->
+    <!-- Soft indoor fill lights along the 10 m hall (no harsh shadows on tape) -->
+    <light type="point" name="hall_fill_1">
+      <cast_shadows>false</cast_shadows>
+      <pose>2.0 0.2 2.60 0 0 0</pose>
+      <diffuse>0.42 0.42 0.40 1</diffuse>
+      <specular>0.05 0.05 0.05 1</specular>
+      <attenuation>
+        <range>14</range>
+        <constant>0.5</constant>
+        <linear>0.08</linear>
+        <quadratic>0.01</quadratic>
+      </attenuation>
+    </light>
+    <light type="point" name="hall_fill_2">
+      <cast_shadows>false</cast_shadows>
+      <pose>8.0 0.2 2.60 0 0 0</pose>
+      <diffuse>0.42 0.42 0.40 1</diffuse>
+      <specular>0.05 0.05 0.05 1</specular>
+      <attenuation>
+        <range>14</range>
+        <constant>0.5</constant>
+        <linear>0.08</linear>
+        <quadratic>0.01</quadratic>
+      </attenuation>
+    </light>
+
+    <!-- Base collision ground plane -->
     <model name="ground_plane">
       <static>true</static>
       <link name="link">
@@ -67,7 +95,7 @@
             </friction>
           </surface>
         </collision>
-        <visual name="visual">
+        <visual name="outer_ground">
           <geometry>
             <plane>
               <normal>0 0 1</normal>
@@ -75,21 +103,178 @@
             </plane>
           </geometry>
           <material>
-            <ambient>0.82 0.82 0.80 1</ambient>
-            <diffuse>0.82 0.82 0.80 1</diffuse>
-            <specular>0.04 0.04 0.04 1</specular>
+            <ambient>0.72 0.73 0.72 1</ambient>
+            <diffuse>0.72 0.73 0.72 1</diffuse>
+            <specular>0.02 0.02 0.02 1</specular>
           </material>
         </visual>
       </link>
     </model>
 
-    <!-- Task 1 Single-Lane Black Electrical Tape Markings (visual-only) -->
+    <!-- Indoor University Robotics Hall (Tiled Floor, Walls, Baseboards, Columns, LED Strips) -->
+    <model name="robotics_lab_hall">
+      <static>true</static>
+      <link name="hall_link">
+        <!-- Tiled hall floor (visual-only, 16.0 m x 5.2 m, 0.5 m square tiles) -->
+        <visual name="tiled_floor">
+          <pose>6.0 0.20 0.0002 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry>
+            <box>
+              <size>16.0 5.2 0.0004</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.92 0.92 0.92 1</ambient>
+            <diffuse>0.95 0.95 0.95 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_floor_tiles.png</albedo_map>
+                <roughness>0.85</roughness>
+                <metalness>0.02</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <!-- Perimeter Walls (collision + visual, cast_shadows=false to keep track evenly lit) -->
+        <collision name="wall_right_col">
+          <pose>6.0 -2.475 1.40 0 0 0</pose>
+          <geometry><box><size>16.30 0.15 2.80</size></box></geometry>
+        </collision>
+        <visual name="wall_right_vis">
+          <pose>6.0 -2.475 1.40 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>16.30 0.15 2.80</size></box></geometry>
+          <material>
+            <ambient>0.90 0.90 0.90 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_wall.png</albedo_map>
+                <roughness>0.90</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <collision name="wall_left_col">
+          <pose>6.0 2.875 1.40 0 0 0</pose>
+          <geometry><box><size>16.30 0.15 2.80</size></box></geometry>
+        </collision>
+        <visual name="wall_left_vis">
+          <pose>6.0 2.875 1.40 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>16.30 0.15 2.80</size></box></geometry>
+          <material>
+            <ambient>0.90 0.90 0.90 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_wall.png</albedo_map>
+                <roughness>0.90</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <collision name="wall_back_col">
+          <pose>-2.075 0.20 1.40 0 0 0</pose>
+          <geometry><box><size>0.15 5.20 2.80</size></box></geometry>
+        </collision>
+        <visual name="wall_back_vis">
+          <pose>-2.075 0.20 1.40 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.15 5.20 2.80</size></box></geometry>
+          <material>
+            <ambient>0.90 0.90 0.90 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_wall.png</albedo_map>
+                <roughness>0.90</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <collision name="wall_far_col">
+          <pose>14.075 0.20 1.40 0 0 0</pose>
+          <geometry><box><size>0.15 5.20 2.80</size></box></geometry>
+        </collision>
+        <visual name="wall_far_vis">
+          <pose>14.075 0.20 1.40 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.15 5.20 2.80</size></box></geometry>
+          <material>
+            <ambient>0.90 0.90 0.90 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_wall.png</albedo_map>
+                <roughness>0.90</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <!-- Dark slate baseboards -->
+        <visual name="baseboard_right">
+          <pose>6.0 -2.39 0.06 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>16.0 0.02 0.12</size></box></geometry>
+          <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
+        </visual>
+        <visual name="baseboard_left">
+          <pose>6.0 2.79 0.06 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>16.0 0.02 0.12</size></box></geometry>
+          <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
+        </visual>
+        <visual name="baseboard_back">
+          <pose>-1.99 0.20 0.06 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.02 5.20 0.12</size></box></geometry>
+          <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
+        </visual>
+        <visual name="baseboard_far">
+          <pose>13.99 0.20 0.06 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.02 5.20 0.12</size></box></geometry>
+          <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
+        </visual>
+
+        <!-- Structural wall columns every 4 m (x = 0, 4, 8, 12 m) for depth & distance cues -->
+        <visual name="col_r_0"><pose>0.0 -2.34 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_4"><pose>4.0 -2.34 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_8"><pose>8.0 -2.34 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_12"><pose>12.0 -2.34 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+
+        <visual name="col_l_0"><pose>0.0 2.74 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_4"><pose>4.0 2.74 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_8"><pose>8.0 2.74 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_12"><pose>12.0 2.74 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+
+        <!-- Overhead LED ceiling light fixtures -->
+        <visual name="led_bar_1"><pose>0.5 0.20 2.74 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.24 1.80 0.04</size></box></geometry><material><ambient>0.95 0.96 0.98 1</ambient><diffuse>0.98 0.98 1.0 1</diffuse><emissive>0.85 0.87 0.90 1</emissive></material></visual>
+        <visual name="led_bar_2"><pose>4.0 0.20 2.74 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.24 1.80 0.04</size></box></geometry><material><ambient>0.95 0.96 0.98 1</ambient><diffuse>0.98 0.98 1.0 1</diffuse><emissive>0.85 0.87 0.90 1</emissive></material></visual>
+        <visual name="led_bar_3"><pose>7.5 0.20 2.74 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.24 1.80 0.04</size></box></geometry><material><ambient>0.95 0.96 0.98 1</ambient><diffuse>0.98 0.98 1.0 1</diffuse><emissive>0.85 0.87 0.90 1</emissive></material></visual>
+        <visual name="led_bar_4"><pose>11.0 0.20 2.74 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.24 1.80 0.04</size></box></geometry><material><ambient>0.95 0.96 0.98 1</ambient><diffuse>0.98 0.98 1.0 1</diffuse><emissive>0.85 0.87 0.90 1</emissive></material></visual>
+      </link>
+    </model>
+
+    <!-- Task 1 Single-Lane Black Electrical Tape Markings & Finish Arch (visual-only) -->
     <model name="task1_lane_markings">
       <static>true</static>
       <link name="tape_link">
         <!-- Right boundary tape: y = -0.20 m, x in [-0.20, 10.20] m -->
         <visual name="tape_right">
-          <pose>5.0 -0.20 0.0006 0 0 0</pose>
+          <pose>5.0 -0.20 0.0010 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
           <geometry>
             <box>
@@ -105,7 +290,7 @@
 
         <!-- Left boundary tape: y = +0.20 m, x in [-0.20, 10.20] m -->
         <visual name="tape_left">
-          <pose>5.0 0.20 0.0006 0 0 0</pose>
+          <pose>5.0 0.20 0.0010 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
           <geometry>
             <box>
@@ -121,62 +306,50 @@
 
         <!-- External Start markers at x = 0.0 m (outside lane so CV is unaffected) -->
         <visual name="start_marker_right">
-          <pose>0.0 -0.32 0.0006 0 0 0</pose>
+          <pose>0.0 -0.34 0.0010 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
-          <geometry>
-            <box>
-              <size>0.04 0.10 0.001</size>
-            </box>
-          </geometry>
-          <material>
-            <ambient>0.10 0.65 0.20 1</ambient>
-            <diffuse>0.10 0.70 0.20 1</diffuse>
-            <specular>0.05 0.05 0.05 1</specular>
-          </material>
+          <geometry><box><size>0.04 0.12 0.001</size></box></geometry>
+          <material><ambient>0.10 0.65 0.20 1</ambient><diffuse>0.10 0.72 0.22 1</diffuse></material>
         </visual>
         <visual name="start_marker_left">
-          <pose>0.0 0.32 0.0006 0 0 0</pose>
+          <pose>0.0 0.34 0.0010 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
-          <geometry>
-            <box>
-              <size>0.04 0.10 0.001</size>
-            </box>
-          </geometry>
-          <material>
-            <ambient>0.10 0.65 0.20 1</ambient>
-            <diffuse>0.10 0.70 0.20 1</diffuse>
-            <specular>0.05 0.05 0.05 1</specular>
-          </material>
+          <geometry><box><size>0.04 0.12 0.001</size></box></geometry>
+          <material><ambient>0.10 0.65 0.20 1</ambient><diffuse>0.10 0.72 0.22 1</diffuse></material>
         </visual>
 
-        <!-- External Finish markers at x = 10.0 m (outside lane so CV is unaffected) -->
+        <!-- External Finish markers at x = 10.0 m -->
         <visual name="finish_marker_right">
-          <pose>10.0 -0.32 0.0006 0 0 0</pose>
+          <pose>10.0 -0.34 0.0010 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
-          <geometry>
-            <box>
-              <size>0.04 0.10 0.001</size>
-            </box>
-          </geometry>
-          <material>
-            <ambient>0.75 0.12 0.12 1</ambient>
-            <diffuse>0.80 0.15 0.15 1</diffuse>
-            <specular>0.05 0.05 0.05 1</specular>
-          </material>
+          <geometry><box><size>0.04 0.12 0.001</size></box></geometry>
+          <material><ambient>0.75 0.12 0.12 1</ambient><diffuse>0.82 0.15 0.15 1</diffuse></material>
         </visual>
         <visual name="finish_marker_left">
-          <pose>10.0 0.32 0.0006 0 0 0</pose>
+          <pose>10.0 0.34 0.0010 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
-          <geometry>
-            <box>
-              <size>0.04 0.10 0.001</size>
-            </box>
-          </geometry>
-          <material>
-            <ambient>0.75 0.12 0.12 1</ambient>
-            <diffuse>0.80 0.15 0.15 1</diffuse>
-            <specular>0.05 0.05 0.05 1</specular>
-          </material>
+          <geometry><box><size>0.04 0.12 0.001</size></box></geometry>
+          <material><ambient>0.75 0.12 0.12 1</ambient><diffuse>0.82 0.15 0.15 1</diffuse></material>
+        </visual>
+
+        <!-- Finish Gate Arch at x = 10.15 m (visual-only, well clear of robot & ToF cone) -->
+        <visual name="finish_post_right">
+          <pose>10.15 -0.75 0.575 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.05 0.05 1.15</size></box></geometry>
+          <material><ambient>0.25 0.28 0.32 1</ambient><diffuse>0.32 0.35 0.40 1</diffuse></material>
+        </visual>
+        <visual name="finish_post_left">
+          <pose>10.15 0.75 0.575 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.05 0.05 1.15</size></box></geometry>
+          <material><ambient>0.25 0.28 0.32 1</ambient><diffuse>0.32 0.35 0.40 1</diffuse></material>
+        </visual>
+        <visual name="finish_banner">
+          <pose>10.15 0.0 1.12 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.06 1.56 0.10</size></box></geometry>
+          <material><ambient>0.75 0.14 0.14 1</ambient><diffuse>0.82 0.16 0.16 1</diffuse></material>
         </visual>
       </link>
     </model>
