@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- Visual materials matched to SolidWorks Assem2.SLDASM and confirmed/assumed physical materials -->
+
+  <!-- 3D-printed PLA side panels (30% infill assumed) -->
+  <material name="chassis_blue">
+    <color rgba="0.10 0.30 0.78 1.0"/>
+  </material>
+
+  <!-- Acrylic (PMMA) base, middle, and top plates -->
+  <material name="plate_light_grey">
+    <color rgba="0.86 0.86 0.86 1.0"/>
+  </material>
+
+  <!-- Printed motor brackets and rear charging port housing/cover -->
+  <material name="dark_charcoal">
+    <color rgba="0.16 0.16 0.18 1.0"/>
+  </material>
+
+  <!-- DC motors and internal battery holder -->
+  <material name="metallic_silver">
+    <color rgba="0.68 0.70 0.74 1.0"/>
+  </material>
+
+  <!-- 3D-printed PLA camera tower base -->
+  <material name="slate_grey">
+    <color rgba="0.38 0.44 0.52 1.0"/>
+  </material>
+
+  <!-- 3D-printed PLA camera locking frame and ToF holder -->
+  <material name="amber_accent">
+    <color rgba="0.82 0.52 0.12 1.0"/>
+  </material>
+
+  <!-- 3D-printed PLA 2.0 mm caster spacer (high contrast between acrylic base and steel caster) -->
+  <material name="pla_spacer_orange">
+    <color rgba="0.92 0.45 0.08 1.0"/>
+  </material>
+
+  <!-- Camera PCB and lens assembly -->
+  <material name="camera_pcb_green">
+    <color rgba="0.12 0.45 0.25 1.0"/>
+  </material>
+
+  <!-- Rubber tire & plastic rim drive wheels -->
+  <material name="tire_rubber">
+    <color rgba="0.18 0.18 0.20 1.0"/>
+  </material>
+
+  <!-- Assumed steel spherical ball caster -->
+  <material name="steel_caster">
+    <color rgba="0.72 0.74 0.77 1.0"/>
+  </material>
+
+  <!-- ToF sensor PCB -->
+  <material name="tof_pcb_blue">
+    <color rgba="0.12 0.32 0.62 1.0"/>
+  </material>
+
+  <!-- IMU breakout board -->
+  <material name="imu_purple">
+    <color rgba="0.38 0.18 0.55 1.0"/>
+  </material>
+</robot>

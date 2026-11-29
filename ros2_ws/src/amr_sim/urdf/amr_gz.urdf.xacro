@@ -1,6 +1,7 @@
 <?xml version="1.0"?>
-<!-- Gazebo Harmonic wrapper URDF (Laptop Only — keeps Gazebo plugins out of amr_robot) -->
-<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="mct443s_amr_gz">
+<!-- Gazebo Harmonic wrapper URDF (Laptop Only — keeps Gazebo physics & plugins out of amr_robot) -->
+<robot name="mct443s_amr" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:include filename="$(find amr_robot)/urdf/amr.urdf.xacro"/>
+  <xacro:include filename="$(find amr_sim)/urdf/gazebo_physics.xacro"/>
   <!-- TODO(M1, M2): Add Gazebo Harmonic diff-drive, camera, IMU, and ToF range plugins here. -->
 </robot>

@@ -1,0 +1,135 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    Chassis structure:
+      base_footprint -> base_link -> chassis_link
+    Visual meshes match SolidWorks Assem2.SLDASM in meters (X fwd, Y left, Z up).
+    Collision uses 4 non-overlapping primitive boxes enclosing the chassis with full
+    clearance around the 85 mm rear drive wheel wells and the bottom-mounted ball caster.
+  -->
+
+  <!-- Kinematic ground-plane projection frame directly below the rear drive-wheel axle midpoint -->
+  <link name="base_footprint"/>
+
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0.0 0.0 ${wheel_radius}" rpy="0.0 0.0 0.0"/>
+  </joint>
+
+  <!-- Kinematic reference frame at midpoint of rear drive-wheel axle (Z = 0.0425 m) -->
+  <link name="base_link"/>
+
+  <joint name="chassis_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="chassis_link"/>
+    <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+  </joint>
+
+  <link name="chassis_link">
+    <!-- Composite inertia from adopted masses (total chassis_link = 2.878884 kg):
+         Acrylic plates (0.296+0.429+0.603) + PLA sides (0.750) + PLA holders & 2mm spacer (0.075884)
+         + 2x DC motors with encoders (0.200) + battery (0.300) + RPi w/ cooling (0.075)
+         + motor driver/converter/wiring (0.120) + steel fasteners (0.030). -->
+    <inertial>
+      <origin xyz="0.081072 -0.000096 0.052857" rpy="0.0 0.0 0.0"/>
+      <mass value="${chassis_mass}"/>
+      <inertia ixx="0.02450511" ixy="-0.00005515" ixz="-0.00138438"
+               iyy="0.04091130" iyz="-0.00000667"
+               izz="0.04939182"/>
+    </inertial>
+
+    <!-- Visual 1: 3D-printed PLA side shell (sides-1) -->
+    <visual name="chassis_sides_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/chassis_sides.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="chassis_blue"/>
+    </visual>
+
+    <!-- Visual 2: Acrylic (PMMA) base, middle, and top plates -->
+    <visual name="chassis_plates_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/chassis_plates.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="plate_light_grey"/>
+    </visual>
+
+    <!-- Visual 3: Motor brackets and rear charging port housing/cover -->
+    <visual name="chassis_accessories_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/chassis_accessories.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="dark_charcoal"/>
+    </visual>
+
+    <!-- Visual 4: Drive motors with encoders and internal battery holder -->
+    <visual name="chassis_internals_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/chassis_internals.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="metallic_silver"/>
+    </visual>
+
+    <!-- Visual 5: 3D-printed PLA adjustable camera tower base (Tall_Base-1) -->
+    <visual name="camera_mount_base_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/camera_mount_base.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="slate_grey"/>
+    </visual>
+
+    <!-- Visual 6: 3D-printed PLA front ToF sensor holder (TOF_HOLDER-2) -->
+    <visual name="tof_holder_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/tof_holder.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="amber_accent"/>
+    </visual>
+
+    <!-- ==================== Simplified Non-Overlapping Collision Boxes ==================== -->
+    <!-- All coordinates relative to base_link (Z_base_link = 0.0425 m above Z = 0 ground) -->
+
+    <!-- Collision 1: Upper deck (above 85 mm rear wheel tops Z = 0.085 m):
+         X in [-0.100, +0.280], Y in [-0.135, +0.135], Z_ground in [0.090, 0.170] -->
+    <collision name="chassis_upper_collision">
+      <origin xyz="0.0900 0.0 0.0875" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.3800 0.2700 0.0800"/>
+      </geometry>
+    </collision>
+
+    <!-- Collision 2: Lower rear core (narrowed between wheel inner faces at Y = +/-0.094 m):
+         X in [-0.100, +0.050], Y in [-0.088, +0.088], Z_ground in [0.022, 0.090] -->
+    <collision name="chassis_lower_rear_collision">
+      <origin xyz="-0.0250 0.0 0.0135" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.1500 0.1760 0.0680"/>
+      </geometry>
+    </collision>
+
+    <!-- Collision 3: Lower front body (ahead of rear wheel front edge X = +0.0425 m, above caster):
+         X in [+0.050, +0.280], Y in [-0.135, +0.135], Z_ground in [0.022, 0.090] -->
+    <collision name="chassis_lower_front_collision">
+      <origin xyz="0.1650 0.0 0.0135" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.2300 0.2700 0.0680"/>
+      </geometry>
+    </collision>
+
+    <!-- Collision 4: Camera tower base (Tall_Base-1):
+         X in [+0.220, +0.259], Y in [-0.0225, +0.0225], Z_ground in [0.170, 0.242] -->
+    <collision name="camera_tower_collision">
+      <origin xyz="0.2395 0.0 0.1635" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.0390 0.0450 0.0720"/>
+      </geometry>
+    </collision>
+  </link>
+</robot>

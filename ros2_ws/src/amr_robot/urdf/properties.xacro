@@ -1,0 +1,77 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    Final mechanical, kinematic, and inertial parameters extracted from SolidWorks
+    assembly Assem2.SLDASM (all linear values in meters, masses in kg).
+
+    Coordinate convention (ROS REP-103):
+      +X : Forward (toward front camera, ToF sensor & spherical caster)
+      +Y : Left
+      +Z : Upward
+      base_footprint : Ground projection (Z = 0) directly below rear drive-wheel axle midpoint
+      base_link      : Kinematic reference at rear drive-wheel axle midpoint (Z = 0.0425 m)
+  -->
+
+  <!-- ==================== Configurable Xacro Arguments ==================== -->
+  <!-- Camera downward tilt angle in degrees (mechanically indexed at 0/15/30/45/60 deg).
+       Default 30.0 deg; manually adjustable at launch/xacro time. -->
+  <xacro:arg name="camera_tilt_deg" default="30.0"/>
+
+  <!-- ==================== Mechanical Dimensions (m) ==================== -->
+  <!-- Overall bounding envelope: 0.3854 m (L) x 0.2780 m (W) x 0.2420 m (H) -->
+  <xacro:property name="chassis_length" value="0.3800"/>      <!-- Acrylic plates: X in [-0.100, +0.280] -->
+  <xacro:property name="chassis_width" value="0.2700"/>       <!-- Acrylic/PLA body: Y in [-0.135, +0.135] -->
+  <xacro:property name="ground_clearance" value="0.0220"/>    <!-- Base plate bottom face above Z = 0 -->
+  <xacro:property name="middle_plate_z" value="0.1130"/>      <!-- Middle plate upper face above Z = 0 -->
+  <xacro:property name="top_plate_z" value="0.1700"/>         <!-- Top plate upper face above Z = 0 -->
+
+  <!-- Drive Wheels (Original unscaled 85.0 mm OD CAD wheels including tire tread) -->
+  <xacro:property name="wheel_radius" value="0.0425"/>        <!-- 85.0 mm OD incl. tread -> 42.5 mm radius -->
+  <xacro:property name="wheel_tread_width" value="0.0275"/>   <!-- 27.5 mm tire tread contact width -->
+  <xacro:property name="wheel_full_width" value="0.0450"/>    <!-- 45.0 mm total width incl. hex hub -->
+  <xacro:property name="wheel_separation" value="0.2400"/>    <!-- 240.0 mm tread center-to-center -->
+  <xacro:property name="wheel_y_offset" value="${wheel_separation / 2.0}"/> <!-- +/-0.1200 m -->
+  <!-- Overall robot width across wheels: 2 * (0.1200 + 0.0190) = 0.2780 m (27.8 cm <= 30.0 cm) -->
+
+  <!-- Bottom-Mounted Passive Spherical Caster + 2.0 mm 3D-Printed PLA Spacer -->
+  <!-- Base plate bottom = 22.000 mm; 2.000 mm spacer spans [20.000, 22.000] mm;
+       20.000 mm ball caster spans [0.000, 20.000] mm -> ball bottom touches Z = 0.000 mm! -->
+  <xacro:property name="wheelbase" value="0.1900"/>           <!-- 190.0 mm from rear axle to caster -->
+  <xacro:property name="caster_x" value="${wheelbase}"/>
+  <xacro:property name="caster_y" value="0.0000"/>
+  <xacro:property name="caster_height" value="0.0200"/>       <!-- 20.0 mm caster assembly height -->
+  <xacro:property name="caster_spacer_thickness" value="0.0020"/> <!-- 2.0 mm PLA mounting spacer -->
+  <xacro:property name="caster_ball_radius" value="0.0079375"/>   <!-- 5/8 in (15.875 mm) steel ball -->
+  <xacro:property name="caster_ball_z_ground" value="${caster_ball_radius}"/> <!-- 0.0079375 m -> Z_min = 0 -->
+  <xacro:property name="caster_z_rel_base" value="${caster_ball_z_ground - wheel_radius}"/> <!-- -0.0345625 m -->
+
+  <!-- Camera Adjustable Locked Mount (Tall_Base + 02_Frame_Locking_Tab + 03_Camera_Reference) -->
+  <xacro:property name="camera_pivot_x" value="0.2465"/>
+  <xacro:property name="camera_pivot_y" value="0.0000"/>
+  <xacro:property name="camera_pivot_z_rel_base" value="0.1765"/> <!-- 0.2190 m above ground -->
+  <xacro:property name="camera_tilt_rad" value="${float('$(arg camera_tilt_deg)') * pi / 180.0}"/>
+  <!-- Optical aperture (front face of lens cylinder) relative to pivot in 0 deg neutral pose -->
+  <xacro:property name="camera_lens_x_rel_pivot" value="0.02460"/>
+  <xacro:property name="camera_lens_y_rel_pivot" value="0.00040"/>
+  <xacro:property name="camera_lens_z_rel_pivot" value="-0.00275"/>
+
+  <!-- Front ToF Sensor (Mounted in CAD TOF_HOLDER-2, facing horizontally forward +X) -->
+  <xacro:property name="tof_x" value="0.2720"/>
+  <xacro:property name="tof_y" value="0.0000"/>
+  <xacro:property name="tof_z_rel_base" value="0.1330"/> <!-- 0.1755 m above ground -->
+
+  <!-- IMU Breakout (Mounted flat on middle acrylic shelf centerline, estimated internal position) -->
+  <xacro:property name="imu_x" value="0.0900"/>
+  <xacro:property name="imu_y" value="0.0000"/>
+  <xacro:property name="imu_z_rel_base" value="0.0730"/> <!-- 0.1155 m above ground -->
+
+  <!-- ==================== Adopted Preliminary Masses (kg) ==================== -->
+  <!-- Sum across all 7 inertial links = 3.118000 kg exact (zero double-counting).
+       See config/robot_physical_parameters.yaml and VALIDATION_REPORT.md for breakdown. -->
+  <xacro:property name="chassis_mass" value="2.878884"/>
+  <xacro:property name="wheel_mass" value="0.085000"/>
+  <xacro:property name="caster_mass" value="0.040000"/>
+  <xacro:property name="camera_tilt_mass" value="0.019116"/>  <!-- 0.015 camera + 0.004116 PLA locking frame -->
+  <xacro:property name="tof_mass" value="0.005000"/>
+  <xacro:property name="imu_mass" value="0.005000"/>
+</robot>

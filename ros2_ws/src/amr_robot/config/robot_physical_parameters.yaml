@@ -1,0 +1,107 @@
+# Adopted Physical Parameters for autonomous_robot_description (SI units: m, kg, kg*m^2, kg/m^3, rad)
+# Preliminary engineering estimates — physical weighing and friction calibration not yet performed.
+
+robot_physical_parameters:
+  coordinate_convention: "ROS REP-103 (+X forward, +Y left, +Z upward)"
+  kinematic_reference_frame: "base_link (midpoint of rear drive-wheel axle, Z = 0.0425 m above base_footprint)"
+
+  geometry:
+    overall_length_m: 0.3854
+    overall_width_m: 0.2780          # <= 0.3000 m maximum allowed width (margin: 0.0220 m)
+    overall_height_m: 0.2420
+    chassis_plate_length_m: 0.3800
+    chassis_plate_width_m: 0.2700
+    chassis_ground_clearance_m: 0.0220
+    wheel_outer_diameter_m: 0.0850   # Original unscaled CAD wheel including tread
+    wheel_radius_m: 0.0425
+    wheel_tread_width_m: 0.0275
+    wheel_full_width_m: 0.0450
+    wheel_separation_m: 0.2400
+    wheelbase_m: 0.1900              # Rear drive axle to spherical caster center
+    caster_height_m: 0.0200
+    caster_ball_radius_m: 0.0079375  # 5/8 in steel ball
+    caster_spacer_thickness_m: 0.0020
+    caster_ground_gap_m: 0.0000      # Flush ground contact with horizontal chassis
+    default_camera_tilt_deg: 30.0    # Manually adjustable (0/15/30/45/60 deg CAD index holes)
+
+  sensor_frames_rel_base_footprint:
+    camera_pivot_xyz_m: [0.2465, 0.0000, 0.2190]
+    camera_link_30deg_xyz_m: [0.2664, 0.0004, 0.2043]
+    tof_link_xyz_m: [0.2720, 0.0000, 0.1755]
+    imu_link_xyz_m: [0.0900, 0.0000, 0.1155]
+
+  materials_density_kg_m3:
+    acrylic_pmma_plates: 1190.0
+    pla_3d_printed_base_material: 1240.0
+    pla_assumed_infill_fraction: 0.30  # Printed parts NOT modeled as solid PLA
+    rubber_tire: 1100.0
+    plastic_wheel_rim: 1050.0
+    brass_couplers_assumed: 8500.0
+    steel_caster_and_fasteners_assumed: 7850.0
+
+  adopted_component_masses_kg:
+    acrylic_base_plate: 0.296
+    acrylic_middle_plate: 0.429
+    acrylic_top_plate: 0.603
+    printed_side_panels_combined: 0.750
+    printed_holders_and_spacer_combined: 0.080
+    left_wheel_with_coupler: 0.085
+    right_wheel_with_coupler: 0.085
+    left_dc_motor_with_encoder: 0.100
+    right_dc_motor_with_encoder: 0.100
+    spherical_caster: 0.040
+    battery: 0.300
+    raspberry_pi_with_cooling: 0.075
+    camera: 0.015
+    tof_sensor: 0.005
+    imu: 0.005
+    motor_driver_converter_and_wiring: 0.120
+    screws_nuts_and_fasteners: 0.030
+    nominal_total_mass_kg: 3.118
+
+  link_inertials:
+    chassis_link:
+      mass_kg: 2.878884
+      com_local_m: [0.081072, -0.000096, 0.052857]
+      inertia_kg_m2:
+        ixx: 0.02450511
+        ixy: -0.00005515
+        ixz: -0.00138438
+        iyy: 0.04091130
+        iyz: -0.00000667
+        izz: 0.04939182
+    left_wheel_link:
+      mass_kg: 0.085000
+      com_local_m: [0.0, 0.000231, 0.0]
+      inertia_kg_m2: {ixx: 0.00005340, ixy: 0.0, ixz: 0.0, iyy: 0.00008993, iyz: 0.0, izz: 0.00005341}
+    right_wheel_link:
+      mass_kg: 0.085000
+      com_local_m: [0.0, -0.000231, 0.0]
+      inertia_kg_m2: {ixx: 0.00005340, ixy: 0.0, ixz: 0.0, iyy: 0.00008993, iyz: 0.0, izz: 0.00005340}
+    caster_link:
+      mass_kg: 0.040000
+      com_local_m: [0.0, 0.0, 0.003797]
+      inertia_kg_m2: {ixx: 0.00000346, ixy: 0.0, ixz: 0.0, iyy: 0.00000294, iyz: 0.0, izz: 0.00000389}
+    camera_tilt_link:
+      mass_kg: 0.019116
+      com_local_m: [0.011691, 0.000022, -0.002170]
+      inertia_kg_m2: {ixx: 0.00000190, ixy: 0.00000004, ixz: 0.00000014, iyy: 0.00000205, iyz: 0.00000002, izz: 0.00000278}
+    tof_link:
+      mass_kg: 0.005000
+      com_local_m: [0.0, 0.0, 0.0]
+      inertia_kg_m2: {ixx: 0.00000013, ixy: 0.0, ixz: 0.0, iyy: 0.00000006, iyz: 0.0, izz: 0.00000009}
+    imu_link:
+      mass_kg: 0.005000
+      com_local_m: [0.0, 0.0, 0.0]
+      inertia_kg_m2: {ixx: 0.00000012, ixy: 0.0, ixz: 0.0, iyy: 0.00000018, iyz: 0.0, izz: 0.00000027}
+
+  friction_and_contact_preliminary:
+    drive_wheel_sliding_mu1: 0.8
+    drive_wheel_sliding_mu2: 0.8
+    caster_effective_contact_mu1: 0.01
+    caster_effective_contact_mu2: 0.01
+    contact_stiffness_kp: 1000000.0
+    contact_damping_kd: 100.0
+    contact_min_depth_m: 0.001
+    contact_max_vel_m_s: 0.1
+    note: "Uncalibrated preliminary sliding-friction values; distinct from physical rolling resistance."

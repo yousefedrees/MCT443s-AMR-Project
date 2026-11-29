@@ -1,0 +1,139 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    Final sensor mounting structures and coordinate frames (NO simulation plugins):
+      1. camera_tilt_link -> camera_link -> camera_optical_frame
+         Manually adjustable locked camera holder (0/15/30/45/60 deg via camera_tilt_deg,
+         default 30.0 deg downward).
+      2. tof_link
+         Forward-facing ToF obstacle sensor mounted inside the physical CAD TOF_HOLDER-2
+         (+X forward, +Y left, +Z up). Replaces the removed ultrasonic sensor.
+      3. imu_link
+         IMU breakout mounted flat on the middle acrylic shelf centerline.
+  -->
+
+  <!-- ==================== 1. Camera Adjustable Locked Assembly ==================== -->
+  <!-- Positive pitch around +Y tilts +X downward (ROS right-hand rule) -->
+  <joint name="camera_tilt_joint" type="fixed">
+    <parent link="chassis_link"/>
+    <child link="camera_tilt_link"/>
+    <origin xyz="${camera_pivot_x} ${camera_pivot_y} ${camera_pivot_z_rel_base}"
+            rpy="0.0 ${camera_tilt_rad} 0.0"/>
+  </joint>
+
+  <link name="camera_tilt_link">
+    <!-- Adopted mass = 0.015 kg camera + 0.004116 kg PLA locking frame = 0.019116 kg -->
+    <inertial>
+      <origin xyz="0.011691 0.000022 -0.002170" rpy="0.0 0.0 0.0"/>
+      <mass value="${camera_tilt_mass}"/>
+      <inertia ixx="0.00000190" ixy="0.00000004" ixz="0.00000014"
+               iyy="0.00000205" iyz="0.00000002"
+               izz="0.00000278"/>
+    </inertial>
+
+    <!-- Visual: 3D-printed PLA locking bracket frame (02_Frame_Locking_Tab, normalized to 0 deg) -->
+    <visual name="camera_tilt_frame_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/camera_tilt_frame.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="amber_accent"/>
+    </visual>
+
+    <!-- Visual: Camera PCB & lens barrel (03_Camera_Reference, normalized to 0 deg) -->
+    <visual name="camera_module_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/camera_module.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="camera_pcb_green"/>
+    </visual>
+
+    <!-- Simplified collision enclosing the tilting bracket and camera lens -->
+    <collision name="camera_tilt_collision">
+      <origin xyz="0.0000 0.0004 -0.0015" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.0520 0.0390 0.0300"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <!-- Camera body frame at front lens aperture (+X forward along optical axis, +Y left, +Z up) -->
+  <joint name="camera_joint" type="fixed">
+    <parent link="camera_tilt_link"/>
+    <child link="camera_link"/>
+    <origin xyz="${camera_lens_x_rel_pivot} ${camera_lens_y_rel_pivot} ${camera_lens_z_rel_pivot}"
+            rpy="0.0 0.0 0.0"/>
+  </joint>
+
+  <link name="camera_link"/>
+
+  <!-- Standard ROS REP-103 optical frame (+Z forward along optical axis, +X right, +Y down) -->
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link"/>
+    <child link="camera_optical_frame"/>
+    <origin xyz="0.0 0.0 0.0" rpy="${-pi / 2.0} 0.0 ${-pi / 2.0}"/>
+  </joint>
+
+  <link name="camera_optical_frame"/>
+
+  <!-- ==================== 2. Front ToF Sensor (Obstacle Detection) ==================== -->
+  <!-- Mounted inside CAD TOF_HOLDER-2 at top front centerline, facing horizontally forward (+X) -->
+  <joint name="tof_joint" type="fixed">
+    <parent link="chassis_link"/>
+    <child link="tof_link"/>
+    <origin xyz="${tof_x} ${tof_y} ${tof_z_rel_base}" rpy="0.0 0.0 0.0"/>
+  </joint>
+
+  <link name="tof_link">
+    <inertial>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <mass value="${tof_mass}"/>
+      <inertia ixx="0.00000013" ixy="0.0" ixz="0.0"
+               iyy="0.00000006" iyz="0.0"
+               izz="0.00000009"/>
+    </inertial>
+
+    <!-- Compact ToF breakout board seated flush at front face of TOF_HOLDER-2 -->
+    <visual name="tof_sensor_visual">
+      <origin xyz="-0.0015 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.0030 0.0130 0.0105"/>
+      </geometry>
+      <material name="tof_pcb_blue"/>
+    </visual>
+
+    <collision name="tof_collision">
+      <origin xyz="-0.0015 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.0040 0.0150 0.0120"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <!-- ==================== 3. IMU Sensor Frame ==================== -->
+  <!-- Mounted flat on middle acrylic shelf centerline (estimated internal mounting position) -->
+  <joint name="imu_joint" type="fixed">
+    <parent link="chassis_link"/>
+    <child link="imu_link"/>
+    <origin xyz="${imu_x} ${imu_y} ${imu_z_rel_base}" rpy="0.0 0.0 0.0"/>
+  </joint>
+
+  <link name="imu_link">
+    <inertial>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <mass value="${imu_mass}"/>
+      <inertia ixx="0.00000012" ixy="0.0" ixz="0.0"
+               iyy="0.00000018" iyz="0.0"
+               izz="0.00000027"/>
+    </inertial>
+
+    <visual name="imu_board_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.0200 0.0160 0.0050"/>
+      </geometry>
+      <material name="imu_purple"/>
+    </visual>
+  </link>
+</robot>

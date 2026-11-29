@@ -1,0 +1,58 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    Bottom-mounted passive spherical ball caster (20.0 mm height) + 2.0 mm PLA spacer:
+      Base plate bottom   : Z = 22.000 mm above ground
+      2.0 mm PLA spacer   : Z = [20.000, 22.000] mm (visual mesh caster_spacer.stl)
+      20.0 mm ball caster : Z = [0.000, 20.000] mm (visual mesh caster.stl, ball radius 7.9375 mm)
+      Ground contact      : Ball bottom touches Z = 0.000 mm on the same plane as both 85 mm
+                            drive wheels while the chassis stays horizontal (0.00 deg pitch).
+      Passive model       : Rigidly fixed link carrying a smooth sphere collision with low
+                            effective contact friction (mu1 = mu2 = 0.01 in gazebo_physics.xacro)
+                            as a clean passive rolling-support approximation.
+  -->
+
+  <joint name="caster_joint" type="fixed">
+    <parent link="chassis_link"/>
+    <child link="caster_link"/>
+    <origin xyz="${caster_x} ${caster_y} ${caster_z_rel_base}" rpy="0.0 0.0 0.0"/>
+  </joint>
+
+  <link name="caster_link">
+    <!-- Adopted spherical caster mass = 0.040 kg (assumed steel 7850 kg/m^3);
+         2.0 mm PLA spacer mass is included in chassis_link's 0.080 kg holders/spacer budget. -->
+    <inertial>
+      <origin xyz="0.0 0.0 0.003797" rpy="0.0 0.0 0.0"/>
+      <mass value="${caster_mass}"/>
+      <inertia ixx="0.00000346" ixy="0.0" ixz="0.0"
+               iyy="0.00000294" iyz="0.0"
+               izz="0.00000389"/>
+    </inertial>
+
+    <!-- Visual 1: 20.0 mm spherical steel ball caster mesh -->
+    <visual name="caster_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/caster.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="steel_caster"/>
+    </visual>
+
+    <!-- Visual 2: 2.0 mm 3D-printed PLA caster spacer bridging Z = [20.0, 22.0] mm -->
+    <visual name="caster_spacer_visual">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <mesh filename="package://amr_robot/meshes/visual/caster_spacer.stl" scale="1.0 1.0 1.0"/>
+      </geometry>
+      <material name="pla_spacer_orange"/>
+    </visual>
+
+    <!-- Smooth spherical collision matching exact steel ball center and radius (7.9375 mm) -->
+    <collision name="caster_ball_collision">
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <sphere radius="${caster_ball_radius}"/>
+      </geometry>
+    </collision>
+  </link>
+</robot>

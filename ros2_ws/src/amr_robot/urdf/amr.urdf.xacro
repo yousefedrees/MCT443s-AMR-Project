@@ -1,7 +1,17 @@
 <?xml version="1.0"?>
-<!-- Pure ROS 2 URDF/Xacro placeholder (NO Gazebo plugins here; see amr_sim/urdf/amr_gz.urdf.xacro) -->
-<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="mct443s_amr">
-  <!-- TODO(M1, M8): Define diff-drive chassis (~17 cm H, 22-26 cm W <= 30 cm),
-       rear drive wheels, front ball caster(s), camera_link, imu_link, and tof_link. -->
-  <link name="base_link"/>
+<robot name="mct443s_amr" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    Top-level pure ROS 2 URDF/Xacro robot description for the MCT443s AMR (85 mm drive wheels).
+    Zero Gazebo tags here — see amr_sim/urdf/amr_gz.urdf.xacro for Gazebo Harmonic physics & plugins.
+
+    Usage:
+      xacro amr.urdf.xacro
+      xacro amr.urdf.xacro camera_tilt_deg:=30.0
+  -->
+  <xacro:include filename="$(find amr_robot)/urdf/materials.xacro"/>
+  <xacro:include filename="$(find amr_robot)/urdf/properties.xacro"/>
+  <xacro:include filename="$(find amr_robot)/urdf/chassis.xacro"/>
+  <xacro:include filename="$(find amr_robot)/urdf/wheels.xacro"/>
+  <xacro:include filename="$(find amr_robot)/urdf/caster.xacro"/>
+  <xacro:include filename="$(find amr_robot)/urdf/sensors.xacro"/>
 </robot>

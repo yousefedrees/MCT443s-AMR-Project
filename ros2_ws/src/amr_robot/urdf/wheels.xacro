@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    Independently driven rear wheels (original unscaled 85.0 mm OD CAD wheels):
+      Outer diameter: 0.0850 m (85.0 mm including tire tread -> radius = 0.0425 m)
+      Tread width   : 0.0275 m (27.5 mm contact patch; 45.0 mm total incl. hex coupler)
+      Separation    : 0.2400 m (tread centers at Y = +/-0.1200 m)
+      Rotation axis : +Y (0 1 0) so positive angular velocity rolls robot forward (+X)
+      Adopted mass  : 0.085 kg each (rubber tire + plastic rim + assumed brass coupler)
+  -->
+
+  <xacro:macro name="drive_wheel" params="prefix y_sign mesh_file com_y izz_val">
+    <joint name="${prefix}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${prefix}_wheel_link"/>
+      <origin xyz="0.0 ${y_sign * wheel_y_offset} 0.0" rpy="0.0 0.0 0.0"/>
+      <axis xyz="0.0 1.0 0.0"/>
+      <dynamics damping="0.005" friction="0.01"/>
+    </joint>
+
+    <link name="${prefix}_wheel_link">
+      <inertial>
+        <origin xyz="0.0 ${com_y} 0.0" rpy="0.0 0.0 0.0"/>
+        <mass value="${wheel_mass}"/>
+        <inertia ixx="0.00005340" ixy="0.0" ixz="0.0"
+                 iyy="0.00008993" iyz="0.0"
+                 izz="${izz_val}"/>
+      </inertial>
+
+      <!-- Original unscaled 85.0 mm OD CAD wheel visual mesh -->
+      <visual name="${prefix}_wheel_visual">
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+        <geometry>
+          <mesh filename="package://amr_robot/meshes/visual/${mesh_file}" scale="1.0 1.0 1.0"/>
+        </geometry>
+        <material name="tire_rubber"/>
+      </visual>
+
+      <!-- Smooth cylinder collision matching exact outer diameter (85.0 mm) and tread width (27.5 mm) -->
+      <collision name="${prefix}_wheel_collision">
+        <origin xyz="0.0 0.0 0.0" rpy="${pi / 2.0} 0.0 0.0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_tread_width}"/>
+        </geometry>
+      </collision>
+    </link>
+  </xacro:macro>
+
+  <xacro:drive_wheel prefix="left"  y_sign="1.0"  mesh_file="left_wheel.stl"  com_y="0.000231"  izz_val="0.00005341"/>
+  <xacro:drive_wheel prefix="right" y_sign="-1.0" mesh_file="right_wheel.stl" com_y="-0.000231" izz_val="0.00005340"/>
+</robot>
