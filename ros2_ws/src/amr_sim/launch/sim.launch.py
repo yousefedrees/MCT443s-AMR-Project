@@ -126,6 +126,9 @@ def generate_launch_description() -> LaunchDescription:
             PythonLaunchDescriptionSource(
                 os.path.join(robot_share, 'launch', 'core.launch.py')
             ),
-            launch_arguments={'mode': mode}.items(),
+            launch_arguments={
+                'mode': mode,
+                'use_sim_time': 'true',
+            }.items(),
         ),
     ])
