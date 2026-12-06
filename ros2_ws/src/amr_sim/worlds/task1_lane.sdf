@@ -37,6 +37,7 @@
     <!-- Main overhead directional illumination -->
     <light type="directional" name="hall_overhead_sun">
       <cast_shadows>true</cast_shadows>
+      <visualize>false</visualize>
       <pose>5 0 8 0 0 0</pose>
       <diffuse>0.75 0.75 0.74 1</diffuse>
       <specular>0.12 0.12 0.12 1</specular>
@@ -52,6 +53,7 @@
     <!-- Soft indoor fill lights along the 10 m hall (no harsh shadows on tape) -->
     <light type="point" name="hall_fill_1">
       <cast_shadows>false</cast_shadows>
+      <visualize>false</visualize>
       <pose>2.0 0.2 2.60 0 0 0</pose>
       <diffuse>0.42 0.42 0.40 1</diffuse>
       <specular>0.05 0.05 0.05 1</specular>
@@ -64,6 +66,7 @@
     </light>
     <light type="point" name="hall_fill_2">
       <cast_shadows>false</cast_shadows>
+      <visualize>false</visualize>
       <pose>8.0 0.2 2.60 0 0 0</pose>
       <diffuse>0.42 0.42 0.40 1</diffuse>
       <specular>0.05 0.05 0.05 1</specular>
@@ -111,7 +114,7 @@
       </link>
     </model>
 
-    <!-- Indoor University Robotics Hall (Tiled Floor, Walls, Baseboards, Columns) -->
+    <!-- Open-Top University Robotics Testing Arena (Tiled Floor, Low Perimeter Walls, Baseboards, Columns) -->
     <model name="robotics_lab_hall">
       <static>true</static>
       <link name="hall_link">
@@ -138,15 +141,15 @@
           </material>
         </visual>
 
-        <!-- Perimeter Walls (collision + visual, cast_shadows=false to keep track evenly lit) -->
+        <!-- Open-Top Low Perimeter Arena Walls (1.10 m tall for clear top/angled viewing) -->
         <collision name="wall_right_col">
-          <pose>6.0 -2.475 1.40 0 0 0</pose>
-          <geometry><box><size>16.30 0.15 2.80</size></box></geometry>
+          <pose>6.0 -2.475 0.55 0 0 0</pose>
+          <geometry><box><size>16.30 0.15 1.10</size></box></geometry>
         </collision>
         <visual name="wall_right_vis">
-          <pose>6.0 -2.475 1.40 0 0 0</pose>
+          <pose>6.0 -2.475 0.55 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
-          <geometry><box><size>16.30 0.15 2.80</size></box></geometry>
+          <geometry><box><size>16.30 0.15 1.10</size></box></geometry>
           <material>
             <ambient>0.90 0.90 0.90 1</ambient>
             <diffuse>0.92 0.92 0.92 1</diffuse>
@@ -161,13 +164,13 @@
         </visual>
 
         <collision name="wall_left_col">
-          <pose>6.0 2.875 1.40 0 0 0</pose>
-          <geometry><box><size>16.30 0.15 2.80</size></box></geometry>
+          <pose>6.0 2.875 0.55 0 0 0</pose>
+          <geometry><box><size>16.30 0.15 1.10</size></box></geometry>
         </collision>
         <visual name="wall_left_vis">
-          <pose>6.0 2.875 1.40 0 0 0</pose>
+          <pose>6.0 2.875 0.55 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
-          <geometry><box><size>16.30 0.15 2.80</size></box></geometry>
+          <geometry><box><size>16.30 0.15 1.10</size></box></geometry>
           <material>
             <ambient>0.90 0.90 0.90 1</ambient>
             <diffuse>0.92 0.92 0.92 1</diffuse>
@@ -182,13 +185,13 @@
         </visual>
 
         <collision name="wall_back_col">
-          <pose>-2.075 0.20 1.40 0 0 0</pose>
-          <geometry><box><size>0.15 5.20 2.80</size></box></geometry>
+          <pose>-2.075 0.20 0.55 0 0 0</pose>
+          <geometry><box><size>0.15 5.20 1.10</size></box></geometry>
         </collision>
         <visual name="wall_back_vis">
-          <pose>-2.075 0.20 1.40 0 0 0</pose>
+          <pose>-2.075 0.20 0.55 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
-          <geometry><box><size>0.15 5.20 2.80</size></box></geometry>
+          <geometry><box><size>0.15 5.20 1.10</size></box></geometry>
           <material>
             <ambient>0.90 0.90 0.90 1</ambient>
             <diffuse>0.92 0.92 0.92 1</diffuse>
@@ -203,13 +206,13 @@
         </visual>
 
         <collision name="wall_far_col">
-          <pose>14.075 0.20 1.40 0 0 0</pose>
-          <geometry><box><size>0.15 5.20 2.80</size></box></geometry>
+          <pose>14.075 0.20 0.55 0 0 0</pose>
+          <geometry><box><size>0.15 5.20 1.10</size></box></geometry>
         </collision>
         <visual name="wall_far_vis">
-          <pose>14.075 0.20 1.40 0 0 0</pose>
+          <pose>14.075 0.20 0.55 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
-          <geometry><box><size>0.15 5.20 2.80</size></box></geometry>
+          <geometry><box><size>0.15 5.20 1.10</size></box></geometry>
           <material>
             <ambient>0.90 0.90 0.90 1</ambient>
             <diffuse>0.92 0.92 0.92 1</diffuse>
@@ -249,16 +252,16 @@
           <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
         </visual>
 
-        <!-- Structural wall columns every 4 m (x = 0, 4, 8, 12 m) for depth & distance cues -->
-        <visual name="col_r_0"><pose>0.0 -2.34 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
-        <visual name="col_r_4"><pose>4.0 -2.34 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
-        <visual name="col_r_8"><pose>8.0 -2.34 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
-        <visual name="col_r_12"><pose>12.0 -2.34 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <!-- Low arena wall posts every 4 m (x = 0, 4, 8, 12 m) for depth & distance cues -->
+        <visual name="col_r_0"><pose>0.0 -2.34 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_4"><pose>4.0 -2.34 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_8"><pose>8.0 -2.34 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_12"><pose>12.0 -2.34 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
 
-        <visual name="col_l_0"><pose>0.0 2.74 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
-        <visual name="col_l_4"><pose>4.0 2.74 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
-        <visual name="col_l_8"><pose>8.0 2.74 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
-        <visual name="col_l_12"><pose>12.0 2.74 1.40 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 2.80</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_0"><pose>0.0 2.74 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_4"><pose>4.0 2.74 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_8"><pose>8.0 2.74 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_12"><pose>12.0 2.74 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
       </link>
     </model>
 
