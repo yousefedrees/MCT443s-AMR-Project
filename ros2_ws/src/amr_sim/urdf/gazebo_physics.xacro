@@ -8,6 +8,11 @@
     simulation assumptions) and are distinct from physical rolling resistance. The low
     effective contact friction (0.01) on the rigidly fixed caster sphere provides a simple
     passive rolling-support approximation without artificial turning resistance.
+
+    Gazebo Harmonic (libsdformat14) URDF-to-SDF requirement:
+    The <collision> elements on left_wheel_link, right_wheel_link, and caster_link must remain
+    unnamed (or match <link_name>_collision) so libsdformat14 attaches the <surface>/<friction>
+    and <contact> blocks below instead of silently dropping them during conversion/lumping.
   -->
 
   <!-- Left drive wheel: preliminary rubber-on-floor sliding friction (mu1 = mu2 = 0.8) -->

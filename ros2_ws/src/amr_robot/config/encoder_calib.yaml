@@ -1,0 +1,21 @@
+# Physical Wheel Encoder & Differential-Drive Kinematic Calibration (Hardware Calibration: PENDING)
+# Nominal dimensions match urdf/properties.xacro; effective physical values MUST be measured on the
+# assembled robot via ticks/rev verification, straight-line travel, and UMBmark CW/CCW rotation tests.
+
+status: "PENDING_PHYSICAL_HARDWARE"
+
+encoder_calibration:
+  # Nominal CAD values (from urdf/properties.xacro)
+  nominal_wheel_radius_m: 0.0425
+  nominal_wheel_separation_m: 0.2400
+
+  # Physical measurements (PENDING hardware assembly)
+  ticks_per_rev_left: null          # Quadrature x4 PCNT ticks per full wheel revolution
+  ticks_per_rev_right: null
+  effective_wheel_radius_left_m: null
+  effective_wheel_radius_right_m: null
+  effective_wheel_separation_m: null  # Calibrated via UMBmark / CW+CCW 360 deg turns
+
+  # Derived correction ratios (1.0 = nominal until calibrated)
+  left_right_diameter_ratio_Ed: null  # D_R / D_L from UMBmark
+  track_width_scale_Eb: null          # b_actual / b_nominal from UMBmark

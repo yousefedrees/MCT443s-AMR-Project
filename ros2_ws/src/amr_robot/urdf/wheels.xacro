@@ -36,8 +36,9 @@
         <material name="tire_rubber"/>
       </visual>
 
-      <!-- Smooth cylinder collision matching exact outer diameter (85.0 mm) and tread width (27.5 mm) -->
-      <collision name="${prefix}_wheel_collision">
+      <!-- Smooth cylinder collision matching exact outer diameter (85.0 mm) and tread width (27.5 mm).
+           Keep <collision> unnamed so libsdformat14 (Gazebo Harmonic) applies <gazebo reference="..."> surface friction. -->
+      <collision>
         <origin xyz="0.0 0.0 0.0" rpy="${pi / 2.0} 0.0 0.0"/>
         <geometry>
           <cylinder radius="${wheel_radius}" length="${wheel_tread_width}"/>

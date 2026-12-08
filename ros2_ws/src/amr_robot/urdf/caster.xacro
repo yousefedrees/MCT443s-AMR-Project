@@ -47,8 +47,9 @@
       <material name="pla_spacer_orange"/>
     </visual>
 
-    <!-- Smooth spherical collision matching exact steel ball center and radius (7.9375 mm) -->
-    <collision name="caster_ball_collision">
+    <!-- Smooth spherical collision matching exact steel ball center and radius (7.9375 mm).
+         Keep <collision> unnamed so libsdformat14 (Gazebo Harmonic) preserves <gazebo reference="caster_link"> friction across fixed-joint lumping. -->
+    <collision>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
         <sphere radius="${caster_ball_radius}"/>

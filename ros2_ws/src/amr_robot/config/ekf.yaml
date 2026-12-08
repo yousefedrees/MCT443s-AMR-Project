@@ -1,7 +1,110 @@
-# Placeholder robot_localization EKF configuration (Subteam A: M4 + M1)
-# TODO(M4, M1): Configure /wheel/odom_raw + /imu/data_raw fusion and Q/R covariances.
+# robot_localization EKF configuration for MCT443s Differential-Drive AMR (ROS 2 Jazzy)
+#
+# Fusion strategy (2D planar indoor operation):
+#   - odom0 (/wheel/odom_raw @ 50 Hz): fuses ONLY longitudinal velocity (vx) and the
+#     differential-drive nonholonomic zero lateral velocity constraint (vy = 0 at rear axle).
+#     Raw encoder pose (x, y, yaw) and wheel yaw rate (vyaw) are intentionally NOT fused
+#     to avoid redundant pose+velocity correlation from the same encoders and to prevent
+#     tire-tread rotational slip (2.4% - 8.5% measured in Gazebo) from corrupting heading.
+#   - imu0 (/imu/data_raw @ 50 Hz): fuses ONLY Z-axis angular velocity (vyaw) in imu_link,
+#     transformed to base_footprint via static TF (rpy = [0, 0, 0], +Z up, +CCW REP-103).
+#     Measured Gazebo IMU gyro noise: stddev = 0.0005 rad/s -> variance = 2.5e-7 rad^2/s^2.
+#
+# Provisional simulation covariance note:
+#   - Gazebo Harmonic DiffDrive currently publishes zero twist/pose covariances on
+#     /wheel/odom_raw; robot_localization clamps zero measurement variances to 1e-9.
+#     Physical hardware covariance values (from amr_robot/config/imu_calib.yaml and
+#     esp32_bridge_node) remain PENDING until the physical robot is calibrated.
+
 ekf_filter_node:
   ros__parameters:
+    # Filter loop rate matching 50 Hz /wheel/odom_raw and /imu/data_raw
     frequency: 50.0
+    sensor_timeout: 0.10
     two_d_mode: true
+
+    # TF and output topic configuration
+    # EKF owns odom -> base_footprint TF when enable_ekf:=true (Gazebo /tf bridge disabled)
     publish_tf: true
+    publish_acceleration: false
+    permit_corrected_publication: false
+    transform_time_offset: 0.0
+    transform_timeout: 0.0
+    print_diagnostics: true
+    debug: false
+
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: odom
+
+    # --- Sensor 0: Wheel Odometry (vx + nonholonomic vy = 0 constraint only) ---
+    odom0: /wheel/odom_raw
+    odom0_config: [false, false, false,
+                   false, false, false,
+                   true,  true,  false,
+                   false, false, false,
+                   false, false, false]
+    odom0_queue_size: 10
+    odom0_nodelay: false
+    odom0_differential: false
+    odom0_relative: false
+
+    # --- Sensor 1: IMU Gyroscope (Z-axis yaw rate vyaw only) ---
+    imu0: /imu/data_raw
+    imu0_config: [false, false, false,
+                  false, false, false,
+                  false, false, false,
+                  false, false, true,
+                  false, false, false]
+    imu0_queue_size: 10
+    imu0_nodelay: false
+    imu0_differential: false
+    imu0_relative: false
+    imu0_remove_gravitational_acceleration: true
+
+    # --- Process Noise Covariance Q (15x15 diagonal, units: state_unit^2 / s) ---
+    # State order: [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
+    # Sized for 50 Hz (dt = 0.02 s) tracking of +/-2.0 m/s^2 linear and +/-4.0 rad/s^2 angular ramps:
+    #   Q_x, Q_y = 0.005  -> smooth pose integration without excessive covariance inflation
+    #   Q_yaw    = 0.005  -> tight heading integration consistent with low-noise gyro
+    #   Q_vx     = 0.025  -> tracks +/-2.0 m/s^2 linear ramps with zero filter lag
+    #   Q_vy     = 0.005  -> tight lateral velocity process noise for nonholonomic rear axle
+    #   Q_vyaw   = 0.040  -> tracks +/-4.0 rad/s^2 angular ramps crisply (Q*dt = 8e-4 >> R_gyro = 2.5e-7)
+    process_noise_covariance: [
+      0.005, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.005, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.06,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.03,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.03,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.005, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.025, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.005, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.04,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.01,  0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.01,  0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.04,  0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.01,  0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.01,  0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.015
+    ]
+
+    # --- Initial Estimate Covariance P0 (15x15 diagonal) ---
+    # Local odom frame starts at origin (0, 0, 0) stationary -> small non-singular P0
+    # avoids initial startup transients while allowing immediate velocity convergence.
+    initial_estimate_covariance: [
+      1.0e-5, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    1.0e-5, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    1.0e-9, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    1.0e-9, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    1.0e-9, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-5, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-5, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-5, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-9, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-9, 0.0,    0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-9, 0.0,    0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-5, 0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-5, 0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-5, 0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    1.0e-9
+    ]

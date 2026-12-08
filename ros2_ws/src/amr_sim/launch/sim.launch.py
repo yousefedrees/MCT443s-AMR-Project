@@ -10,8 +10,9 @@ from launch.actions import (
     OpaqueFunction,
     SetEnvironmentVariable,
 )
+from launch.conditions import UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -50,8 +51,14 @@ def generate_launch_description() -> LaunchDescription:
     bridge_config = os.path.join(sim_share, 'config', 'gz_bridge.yaml')
 
     mode = LaunchConfiguration('mode')
+    task = LaunchConfiguration('task')
+    enable_ekf = LaunchConfiguration('enable_ekf')
     camera_tilt_deg = LaunchConfiguration('camera_tilt_deg')
     spawn_z = LaunchConfiguration('spawn_z')
+
+    enable_lane_switch = PythonExpression(["'true' if '", task, "'.strip() == '2' else 'false'"])
+    obstacle_detect_dist_m = PythonExpression(["'0.85' if '", task, "'.strip() == '2' else '0.60'"])
+    obstacle_clear_dist_m = PythonExpression(["'1.00' if '", task, "'.strip() == '2' else '0.80'"])
 
     existing_gz_path = os.environ.get('GZ_SIM_RESOURCE_PATH', '')
     gz_paths = [p for p in [robot_share_parent, sim_share_parent, existing_gz_path] if p]
@@ -72,6 +79,11 @@ def generate_launch_description() -> LaunchDescription:
             'task',
             default_value='1',
             description='Simulation track world: 1 (single-lane), 2 (two-lane obstacles), or empty',
+        ),
+        DeclareLaunchArgument(
+            'enable_ekf',
+            default_value='true',
+            description='Enable robot_localization EKF (sole owner of odom -> base_footprint TF)',
         ),
         DeclareLaunchArgument(
             'camera_tilt_deg',
@@ -122,6 +134,16 @@ def generate_launch_description() -> LaunchDescription:
                 {'use_sim_time': True},
             ],
         ),
+        # Bridge Gazebo DiffDrive odom -> base_footprint TF ONLY when EKF is disabled
+        Node(
+            package='ros_gz_bridge',
+            executable='parameter_bridge',
+            name='ros_gz_tf_bridge',
+            condition=UnlessCondition(enable_ekf),
+            output='screen',
+            arguments=['/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V'],
+            parameters=[{'use_sim_time': True}],
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(robot_share, 'launch', 'core.launch.py')
@@ -129,6 +151,10 @@ def generate_launch_description() -> LaunchDescription:
             launch_arguments={
                 'mode': mode,
                 'use_sim_time': 'true',
+                'enable_ekf': enable_ekf,
+                'enable_lane_switch': enable_lane_switch,
+                'obstacle_detect_dist_m': obstacle_detect_dist_m,
+                'obstacle_clear_dist_m': obstacle_clear_dist_m,
             }.items(),
         ),
     ])
