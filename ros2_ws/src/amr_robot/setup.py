@@ -30,6 +30,7 @@ setup(
             'control_node = amr_robot.control_node:main',
             'esp32_bridge_node = amr_robot.esp32_bridge_node:main',
             'imu_gyro_calib = amr_robot.imu_gyro_calib:main',
+            'tof_calib_node = amr_robot.tof_calib_node:main',
         ],
     },
 )

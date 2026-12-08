@@ -1,24 +1,105 @@
-# Physical VL53L1X 1D ToF LiDAR Calibration Parameters (Hardware Calibration: PENDING)
-# Populated via STMicroelectronics VL53L1X Ultra Lite Driver (STSW-IMG009 / UM2510):
-#   - VL53L1X_CalibrateOffset(dev, 140, &offset_mm)   [17% gray target at 140 mm]
-#   - VL53L1X_CalibrateXtalk(dev, dist_mm, &xtalk_cps) [only if protective cover glass is installed]
-# Stored in ESP32 NVS/flash and applied at boot via VL53L1X_SetOffset() / VL53L1X_SetXtalk().
+# Host-Side Software Multi-Point Distance Calibration Configuration — VL53L0X 1D ToF Sensor
+#
+# Hardware Calibration Status: PENDING_PHYSICAL_HARDWARE
+#
+# IMPORTANT DISTINCTIONS & HARDWARE NOTES:
+# 1. Sensor Model: STMicroelectronics VL53L0X (NOT VL53L1X).
+#    - The VL53L0X has a FIXED ~25 deg (~0.436 rad) full-cone field of view and does NOT
+#      support programmable SPAD ROI narrowing (a VL53L1X-only feature).
+#    - Distance calibration corrects range bias/scale along the optical axis; it does NOT
+#      narrow the field of view or eliminate adjacent-lane / floor reflections.
+#      At 0.85 m, a 25 deg cone spans ~0.38 m; at 1.00 m it spans ~0.44 m (> 0.40 m lane width),
+#      and from tof_link (0.1755 m above floor) the lower cone edge intersects the floor near ~0.79 m.
+# 2. Scope of Calibration:
+#    - This file stores HOST-SIDE SOFTWARE DISTANCE CALIBRATION parameters computed on the
+#      Raspberry Pi 4 by `ros2 run amr_robot tof_calib_node`.
+#    - Host-side distance correction is DISTINCT from the manufacturer's internal VL53L0X
+#      factory/NVM offset calibration (`VL53L0X_PerformOffsetCalibration`) and optical
+#      crosstalk compensation (`VL53L0X_PerformXTalkCalibration`).
+#    - Optical crosstalk (e.g., from a protective cover glass) CANNOT be calibrated from
+#      distance readings alone; do not claim crosstalk calibration has been performed here.
+# 3. Safety & Provenance:
+#    - Do NOT enter guessed or synthetic calibration values into this hardware file.
+#    - `tof_calib_node --mode apply` refuses to run while status is PENDING_PHYSICAL_HARDWARE.
+#    - Synthetic test runs must use temporary YAML files and never overwrite this file.
 
 status: "PENDING_PHYSICAL_HARDWARE"
 
 tof_calibration:
-  sensor_model: "VL53L1X"
-  driver: "STSW-IMG009_ULD"
-  distance_mode: "long"              # ST ULD distance mode (1 = short <=1.3m, 2 = long <=4.0m)
-  timing_budget_ms: 33               # Matches 30 Hz topic contract
-  inter_measurement_ms: 33
-  spad_roi_x: 8                      # Narrowed SPAD ROI (~15-18 deg cone inside 40 cm lane)
-  spad_roi_y: 8
-  spad_roi_center: 199               # Optical center default (verify per module)
-  cover_glass_installed: false
+  sensor_model: "VL53L0X"
+  calibration_type: "host_side_software_distance_calibration"
+  provenance: "PENDING_PHYSICAL_HARDWARE"
+  manufacturer_internal_calibration_note: >-
+    Host-side software distance correction only. Distinct from STMicroelectronics VL53L0X
+    internal NVM offset and optical crosstalk calibration. Optical crosstalk is NOT
+    calibrated by host-side distance measurements alone.
 
-  # Physical calibration results (PENDING hardware execution)
-  offset_mm: null                    # int16_t from VL53L1X_CalibrateOffset / VL53L1X_GetOffset
-  xtalk_cps: null                    # uint16_t from VL53L1X_CalibrateXtalk / VL53L1X_GetXtalk
-  calibration_target_mm: 140
-  verified_residual_mm: null
+  topics:
+    input_topic: "/tof/range_raw"
+    output_topic: "/tof/range"
+
+  sensor_metadata:
+    frame_id: "tof_link"
+    radiation_type: "INFRARED"
+    fixed_fov_deg: 25.0
+    fixed_fov_rad: 0.436332
+    programmable_spad_roi_supported: false
+    cover_glass_installed: false
+    fov_limitation_note: >-
+      Fixed ~25 deg cone cannot be narrowed in software. Distance calibration does not fix
+      adjacent-lane obstacle detection or floor reflections in a 0.40 m lane.
+
+  # Configured nominal operating range [m] for calibration/validation distance checks.
+  # Do not assume maximum advertised datasheet range (2.0 m) is achievable under all
+  # ambient lighting and target reflectance conditions; verify experimentally on hardware.
+  operating_range_m:
+    min_m: 0.03
+    max_m: 1.50
+
+  # Calibration & independent validation protocol defaults
+  protocol:
+    calibration_distances_m: [0.05, 0.10, 0.20, 0.30, 0.40, 0.60, 0.80, 1.00, 1.20, 1.50]
+    validation_distances_m: [0.15, 0.25, 0.50, 0.70, 0.85, 0.90, 1.10, 1.40]
+    samples_per_distance: 100
+    settling_time_s: 1.0
+    collection_timeout_s: 15.0
+    max_invalid_pct: 20.0
+    max_std_m: 0.05
+
+  # Runtime behavior outside the experimentally validated calibration range [min_m, max_m].
+  # Supported policies:
+  #   - "boundary_offset": freeze correction offset at validated boundary (no linear slope extrapolation)
+  #   - "invalidate": output REP-117 out-of-range (-inf/+inf) outside validated range
+  #   - "passthrough": pass raw range uncorrected outside validated range
+  extrapolation_policy: "boundary_offset"
+
+  # Active selected model parameters (PENDING physical hardware calibration & validation)
+  # Model A ("offset_only"): d_corrected = d_raw + offset_m       (scale = 1.0)
+  # Model B ("linear"):      d_corrected = scale * d_raw + offset_m
+  selected_model: null
+  scale: null
+  offset_m: null
+
+  # Experimentally validated distance range [m] populated after physical calibration
+  validated_range_m:
+    min_m: null
+    max_m: null
+
+  # Candidate models fitted during multi-point calibration (used for independent validation comparison)
+  candidate_models:
+    offset_only:
+      scale: null
+      offset_m: null
+      training_stats: null
+    linear:
+      scale: null
+      offset_m: null
+      training_stats: null
+
+  # Before-and-after statistics (populated by calibrate and validate modes)
+  calibration_statistics: null
+  validation_statistics: null
+
+  # Timestamps (ISO-8601 UTC)
+  calibrated_at_utc: null
+  validated_at_utc: null
