@@ -1,105 +1,445 @@
 # Host-Side Software Multi-Point Distance Calibration Configuration — VL53L0X 1D ToF Sensor
 #
-# Hardware Calibration Status: PENDING_PHYSICAL_HARDWARE
-#
 # IMPORTANT DISTINCTIONS & HARDWARE NOTES:
 # 1. Sensor Model: STMicroelectronics VL53L0X (NOT VL53L1X).
-#    - The VL53L0X has a FIXED ~25 deg (~0.436 rad) full-cone field of view and does NOT
-#      support programmable SPAD ROI narrowing (a VL53L1X-only feature).
-#    - Distance calibration corrects range bias/scale along the optical axis; it does NOT
-#      narrow the field of view or eliminate adjacent-lane / floor reflections.
-#      At 0.85 m, a 25 deg cone spans ~0.38 m; at 1.00 m it spans ~0.44 m (> 0.40 m lane width),
-#      and from tof_link (0.1755 m above floor) the lower cone edge intersects the floor near ~0.79 m.
+#    - Fixed ~25 deg (~0.436 rad) full-cone FOV; programmable SPAD ROI is NOT supported.
+#    - Distance calibration does NOT fix field-of-view limitations (adjacent-lane or floor hits).
 # 2. Scope of Calibration:
-#    - This file stores HOST-SIDE SOFTWARE DISTANCE CALIBRATION parameters computed on the
-#      Raspberry Pi 4 by `ros2 run amr_robot tof_calib_node`.
-#    - Host-side distance correction is DISTINCT from the manufacturer's internal VL53L0X
-#      factory/NVM offset calibration (`VL53L0X_PerformOffsetCalibration`) and optical
-#      crosstalk compensation (`VL53L0X_PerformXTalkCalibration`).
-#    - Optical crosstalk (e.g., from a protective cover glass) CANNOT be calibrated from
-#      distance readings alone; do not claim crosstalk calibration has been performed here.
-# 3. Safety & Provenance:
-#    - Do NOT enter guessed or synthetic calibration values into this hardware file.
-#    - `tof_calib_node --mode apply` refuses to run while status is PENDING_PHYSICAL_HARDWARE.
-#    - Synthetic test runs must use temporary YAML files and never overwrite this file.
+#    - Host-side software distance correction only (distinct from manufacturer internal NVM
+#      offset and optical crosstalk calibration). Optical crosstalk is NOT calibrated here.
+# 3. Synthetic calibration runs must use temporary YAML files and never overwrite real hardware config.
 
-status: "PENDING_PHYSICAL_HARDWARE"
-
+status: CALIBRATED
 tof_calibration:
-  sensor_model: "VL53L0X"
-  calibration_type: "host_side_software_distance_calibration"
-  provenance: "PENDING_PHYSICAL_HARDWARE"
-  manufacturer_internal_calibration_note: >-
-    Host-side software distance correction only. Distinct from STMicroelectronics VL53L0X
-    internal NVM offset and optical crosstalk calibration. Optical crosstalk is NOT
-    calibrated by host-side distance measurements alone.
-
+  sensor_model: VL53L0X
+  calibration_type: host_side_software_distance_calibration
+  provenance: PHYSICAL_HARDWARE
+  manufacturer_internal_calibration_note: Host-side software distance correction only.
+    Distinct from STMicroelectronics VL53L0X internal NVM offset and optical crosstalk
+    calibration. Optical crosstalk is NOT calibrated by host-side distance measurements
+    alone.
   topics:
-    input_topic: "/tof/range_raw"
-    output_topic: "/tof/range"
-
+    input_topic: /tof/range_raw
+    output_topic: /tof/range
   sensor_metadata:
-    frame_id: "tof_link"
-    radiation_type: "INFRARED"
+    frame_id: tof_link
+    radiation_type: INFRARED
     fixed_fov_deg: 25.0
     fixed_fov_rad: 0.436332
     programmable_spad_roi_supported: false
     cover_glass_installed: false
-    fov_limitation_note: >-
-      Fixed ~25 deg cone cannot be narrowed in software. Distance calibration does not fix
-      adjacent-lane obstacle detection or floor reflections in a 0.40 m lane.
-
-  # Configured nominal operating range [m] for calibration/validation distance checks.
-  # Do not assume maximum advertised datasheet range (2.0 m) is achievable under all
-  # ambient lighting and target reflectance conditions; verify experimentally on hardware.
+    fov_limitation_note: Fixed ~25 deg cone cannot be narrowed in software. Distance
+      calibration does not fix adjacent-lane obstacle detection or floor reflections
+      in a 0.40 m lane.
   operating_range_m:
     min_m: 0.03
-    max_m: 1.50
-
-  # Calibration & independent validation protocol defaults
+    max_m: 1.2
   protocol:
-    calibration_distances_m: [0.05, 0.10, 0.20, 0.30, 0.40, 0.60, 0.80, 1.00, 1.20, 1.50]
-    validation_distances_m: [0.15, 0.25, 0.50, 0.70, 0.85, 0.90, 1.10, 1.40]
+    calibration_distances_m:
+    - 0.05
+    - 0.1
+    - 0.2
+    - 0.3
+    - 0.4
+    - 0.6
+    - 0.8
+    - 1.0
+    - 1.2
+    validation_distances_m:
+    - 0.15
+    - 0.25
+    - 0.5
+    - 0.7
+    - 0.85
+    - 0.9
+    - 1.1
     samples_per_distance: 100
     settling_time_s: 1.0
     collection_timeout_s: 15.0
     max_invalid_pct: 20.0
     max_std_m: 0.05
-
-  # Runtime behavior outside the experimentally validated calibration range [min_m, max_m].
-  # Supported policies:
-  #   - "boundary_offset": freeze correction offset at validated boundary (no linear slope extrapolation)
-  #   - "invalidate": output REP-117 out-of-range (-inf/+inf) outside validated range
-  #   - "passthrough": pass raw range uncorrected outside validated range
-  extrapolation_policy: "boundary_offset"
-
-  # Active selected model parameters (PENDING physical hardware calibration & validation)
-  # Model A ("offset_only"): d_corrected = d_raw + offset_m       (scale = 1.0)
-  # Model B ("linear"):      d_corrected = scale * d_raw + offset_m
-  selected_model: null
-  scale: null
-  offset_m: null
-
-  # Experimentally validated distance range [m] populated after physical calibration
+  extrapolation_policy: boundary_offset
+  selected_model: offset_only
+  scale: 1.0
+  offset_m: -0.02663667
   validated_range_m:
-    min_m: null
-    max_m: null
-
-  # Candidate models fitted during multi-point calibration (used for independent validation comparison)
+    min_m: 0.05
+    max_m: 1.2
   candidate_models:
     offset_only:
-      scale: null
-      offset_m: null
-      training_stats: null
+      scale: 1.0
+      offset_m: -0.02663667
+      valid: true
+      validation_reason: ok
+      training_stats: &id001
+        bias_m: -0.0
+        rmse_m: 0.022372
+        total_valid_samples: 900
+        total_invalid_samples: 2
+        invalid_pct: 0.222
     linear:
-      scale: null
-      offset_m: null
-      training_stats: null
-
-  # Before-and-after statistics (populated by calibrate and validate modes)
-  calibration_statistics: null
-  validation_statistics: null
-
-  # Timestamps (ISO-8601 UTC)
-  calibrated_at_utc: null
-  validated_at_utc: null
+      scale: 1.0398965
+      offset_m: -0.04831257
+      valid: true
+      validation_reason: ok
+      training_stats:
+        bias_m: -0.0
+        rmse_m: 0.017236
+        total_valid_samples: 900
+        total_invalid_samples: 2
+        invalid_pct: 0.222
+  calibration_statistics:
+    note: Training-set fit from 9 physical hardware points (0.05-1.20 m, 900 samples);
+      run --mode validate for independent accuracy evidence.
+    raw:
+      bias_m: 0.026637
+      rmse_m: 0.034785
+      total_valid_samples: 900
+      total_invalid_samples: 2
+      invalid_pct: 0.222
+      mae_m: 0.032221
+      max_abs_err_m: 0.075
+    selected_calibrated: *id001
+    per_distance_raw:
+    - reference_m: 0.05
+      mean_m: 0.0797
+      median_m: 0.08
+      std_m: 0.00144
+      bias_m: 0.0297
+      mae_m: 0.0297
+      rmse_m: 0.02973
+      max_abs_err_m: 0.034
+      valid_samples: 100
+      invalid_samples: 0
+      invalid_pct: 0.0
+      publish_rate_hz: 50.0
+      frame_ids:
+      - tof_link
+    - reference_m: 0.1
+      mean_m: 0.13781
+      median_m: 0.138
+      std_m: 0.00167
+      bias_m: 0.03781
+      mae_m: 0.03781
+      rmse_m: 0.03785
+      max_abs_err_m: 0.041
+      valid_samples: 100
+      invalid_samples: 0
+      invalid_pct: 0.0
+      publish_rate_hz: 50.0
+      frame_ids:
+      - tof_link
+    - reference_m: 0.2
+      mean_m: 0.23982
+      median_m: 0.24
+      std_m: 0.00242
+      bias_m: 0.03982
+      mae_m: 0.03982
+      rmse_m: 0.03989
+      max_abs_err_m: 0.046
+      valid_samples: 100
+      invalid_samples: 0
+      invalid_pct: 0.0
+      publish_rate_hz: 49.9
+      frame_ids:
+      - tof_link
+    - reference_m: 0.3
+      mean_m: 0.34314
+      median_m: 0.344
+      std_m: 0.00361
+      bias_m: 0.04314
+      mae_m: 0.04314
+      rmse_m: 0.04329
+      max_abs_err_m: 0.05
+      valid_samples: 100
+      invalid_samples: 0
+      invalid_pct: 0.0
+      publish_rate_hz: 49.9
+      frame_ids:
+      - tof_link
+    - reference_m: 0.4
+      mean_m: 0.43643
+      median_m: 0.437
+      std_m: 0.0051
+      bias_m: 0.03643
+      mae_m: 0.03643
+      rmse_m: 0.03678
+      max_abs_err_m: 0.049
+      valid_samples: 100
+      invalid_samples: 0
+      invalid_pct: 0.0
+      publish_rate_hz: 50.0
+      frame_ids:
+      - tof_link
+    - reference_m: 0.6
+      mean_m: 0.63756
+      median_m: 0.638
+      std_m: 0.00899
+      bias_m: 0.03756
+      mae_m: 0.03756
+      rmse_m: 0.03861
+      max_abs_err_m: 0.06
+      valid_samples: 100
+      invalid_samples: 0
+      invalid_pct: 0.0
+      publish_rate_hz: 50.0
+      frame_ids:
+      - tof_link
+    - reference_m: 0.8
+      mean_m: 0.82192
+      median_m: 0.823
+      std_m: 0.01374
+      bias_m: 0.02192
+      mae_m: 0.02228
+      rmse_m: 0.02584
+      max_abs_err_m: 0.055
+      valid_samples: 100
+      invalid_samples: 0
+      invalid_pct: 0.0
+      publish_rate_hz: 50.0
+      frame_ids:
+      - tof_link
+    - reference_m: 1.0
+      mean_m: 1.00582
+      median_m: 1.003
+      std_m: 0.02005
+      bias_m: 0.00582
+      mae_m: 0.01606
+      rmse_m: 0.02079
+      max_abs_err_m: 0.05
+      valid_samples: 100
+      invalid_samples: 0
+      invalid_pct: 0.0
+      publish_rate_hz: 50.0
+      frame_ids:
+      - tof_link
+    - reference_m: 1.2
+      mean_m: 1.18753
+      median_m: 1.185
+      std_m: 0.03194
+      bias_m: -0.01247
+      mae_m: 0.02719
+      rmse_m: 0.03414
+      max_abs_err_m: 0.075
+      valid_samples: 100
+      invalid_samples: 2
+      invalid_pct: 2.0
+      publish_rate_hz: 49.9
+      frame_ids:
+      - tof_link
+  validation_statistics:
+    independent_validation_distances_m:
+    - 0.15
+    - 0.25
+    - 0.5
+    - 0.7
+    - 0.85
+    - 0.9
+    - 1.1
+    selection_reason: 'Selected simpler offset_only model: linear model validation
+      RMSE (18.25 mm vs 17.97 mm; -1.6% / -0.29 mm) did not meet meaningful improvement
+      threshold (>=10% and >=2.0 mm without MAE regression).'
+    raw:
+      mae_m: 0.03154
+      rmse_m: 0.034508
+      bias_m: 0.029611
+      max_abs_err_m: 0.079
+      std_m: 0.017732
+      total_valid_samples: 700
+      total_invalid_samples: 2
+      invalid_pct: 0.285
+      extrapolated_samples: 0
+      per_distance:
+      - reference_m: 0.15
+        mean_m: 0.19206
+        median_m: 0.192
+        std_m: 0.001999
+        bias_m: 0.04206
+        mae_m: 0.04206
+        rmse_m: 0.042107
+        max_abs_err_m: 0.046
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 49.904
+      - reference_m: 0.25
+        mean_m: 0.28849
+        median_m: 0.289
+        std_m: 0.002576
+        bias_m: 0.03849
+        mae_m: 0.03849
+        rmse_m: 0.038575
+        max_abs_err_m: 0.044
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 50.002
+      - reference_m: 0.5
+        mean_m: 0.53998
+        median_m: 0.541
+        std_m: 0.007015
+        bias_m: 0.03998
+        mae_m: 0.03998
+        rmse_m: 0.040585
+        max_abs_err_m: 0.054
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 50.003
+      - reference_m: 0.7
+        mean_m: 0.72852
+        median_m: 0.728
+        std_m: 0.009904
+        bias_m: 0.02852
+        mae_m: 0.02852
+        rmse_m: 0.030174
+        max_abs_err_m: 0.058
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 49.979
+      - reference_m: 0.85
+        mean_m: 0.86886
+        median_m: 0.868
+        std_m: 0.016227
+        bias_m: 0.01886
+        mae_m: 0.02132
+        rmse_m: 0.024827
+        max_abs_err_m: 0.054
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 49.874
+      - reference_m: 0.9
+        mean_m: 0.91671
+        median_m: 0.916
+        std_m: 0.014209
+        bias_m: 0.01671
+        mae_m: 0.01819
+        rmse_m: 0.021888
+        max_abs_err_m: 0.053
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 49.991
+      - reference_m: 1.1
+        mean_m: 1.12266
+        median_m: 1.1265
+        std_m: 0.030284
+        bias_m: 0.02266
+        mae_m: 0.03222
+        rmse_m: 0.037702
+        max_abs_err_m: 0.079
+        valid_samples: 100
+        invalid_samples: 2
+        invalid_pct: 1.961
+        publish_rate_hz: 49.962
+    selected_calibrated:
+      mae_m: 0.01445
+      rmse_m: 0.017967
+      bias_m: 0.002975
+      max_abs_err_m: 0.090637
+      std_m: 0.017732
+      total_valid_samples: 700
+      total_invalid_samples: 2
+      invalid_pct: 0.285
+      extrapolated_samples: 0
+      per_distance:
+      - reference_m: 0.15
+        mean_m: 0.165423
+        median_m: 0.165363
+        std_m: 0.001999
+        bias_m: 0.015423
+        mae_m: 0.015423
+        rmse_m: 0.015551
+        max_abs_err_m: 0.019363
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 49.904
+      - reference_m: 0.25
+        mean_m: 0.261853
+        median_m: 0.262363
+        std_m: 0.002576
+        bias_m: 0.011853
+        mae_m: 0.011853
+        rmse_m: 0.012127
+        max_abs_err_m: 0.017363
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 50.002
+      - reference_m: 0.5
+        mean_m: 0.513343
+        median_m: 0.514363
+        std_m: 0.007015
+        bias_m: 0.013343
+        mae_m: 0.0135
+        rmse_m: 0.015059
+        max_abs_err_m: 0.027363
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 50.003
+      - reference_m: 0.7
+        mean_m: 0.701883
+        median_m: 0.701363
+        std_m: 0.009904
+        bias_m: 0.001883
+        mae_m: 0.007687
+        rmse_m: 0.010033
+        max_abs_err_m: 0.031363
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 49.979
+      - reference_m: 0.85
+        mean_m: 0.842223
+        median_m: 0.841363
+        std_m: 0.016227
+        bias_m: -0.007777
+        mae_m: 0.014395
+        rmse_m: 0.017921
+        max_abs_err_m: 0.049637
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 49.874
+      - reference_m: 0.9
+        mean_m: 0.890073
+        median_m: 0.889363
+        std_m: 0.014209
+        bias_m: -0.009927
+        mae_m: 0.014268
+        rmse_m: 0.017274
+        max_abs_err_m: 0.040637
+        valid_samples: 100
+        invalid_samples: 0
+        invalid_pct: 0.0
+        publish_rate_hz: 49.991
+      - reference_m: 1.1
+        mean_m: 1.096023
+        median_m: 1.099863
+        std_m: 0.030284
+        bias_m: -0.003977
+        mae_m: 0.02402
+        rmse_m: 0.030394
+        max_abs_err_m: 0.090637
+        valid_samples: 100
+        invalid_samples: 2
+        invalid_pct: 1.961
+        publish_rate_hz: 49.962
+    candidate_comparison:
+      offset_only_rmse_m: 0.017967
+      offset_only_mae_m: 0.01445
+      linear_rmse_m: 0.018254
+      linear_mae_m: 0.0124
+    improvement_pct:
+      mae_pct: 54.19
+      rmse_pct: 47.93
+      max_abs_err_pct: -14.73
+  calibrated_at_utc: '2026-12-08T07:18:59Z'
+  validated_at_utc: '2026-12-08T07:24:41.340958+00:00'
+  reference_plane_note: Reference zero (0.000 m) is the front edge of the car (6 mm
+    ahead of the VL53L0X lens); calibrated /tof/range reports distance from the front
+    edge of the vehicle.
