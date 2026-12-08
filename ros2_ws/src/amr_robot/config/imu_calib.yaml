@@ -1,38 +1,29 @@
-# Physical IMU Calibration Parameters (Hardware Calibration: PENDING)
-# Compatible with ROS 2 `imu_calib` (`accel_scale`, `accel_bias`) plus stationary gyro/noise fields
-# populated by `ros2 run amr_robot imu_gyro_calib`.
-#
-# DO NOT enter guessed hardware values. Run on physical robot once assembled:
-#   1) 6-orientation accel calibration: ros2 run imu_calib do_calib_node --ros-args -r /imu:=/imu/data_raw -p output_file:=<this_file>
-#   2) Stationary gyro bias & noise:    ros2 run amr_robot imu_gyro_calib --mode stationary --yaml <this_file>
-#   3) Yaw scale verification (360 deg): ros2 run amr_robot imu_gyro_calib --mode z-scale --target-deg 360 --yaml <this_file>
-
-status: "PENDING_PHYSICAL_HARDWARE"
-
-# Nominal identity defaults (uncalibrated placeholder until physical test)
+status: CALIBRATED_GYRO_STATIONARY
 accel_scale:
-  - 1.0
-  - 0.0
-  - 0.0
-  - 0.0
-  - 1.0
-  - 0.0
-  - 0.0
-  - 0.0
-  - 1.0
-
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
 accel_bias:
-  - 0.0
-  - 0.0
-  - 0.0
-
+- 0.0
+- 0.0
+- 0.0
 gyro_bias:
-  - 0.0
-  - 0.0
-  - 0.0
-
-gyro_z_scale: 1.0
-
-# Empirical stationary noise variances [rad^2/s^2] and [m^2/s^4] for EKF R matrix (PENDING physical measurement)
-angular_velocity_covariance_diag: null
-linear_acceleration_covariance_diag: null
+- -0.0205023
+- 0.01172938
+- -0.05998492
+gyro_z_scale: 1.02172
+angular_velocity_covariance_diag:
+- 2.521e-07
+- 2.117e-07
+- 2.885e-07
+linear_acceleration_covariance_diag:
+- 0.0001122444
+- 0.0001006856
+- 0.0002552207
+calibrated_at_utc: '2026-12-08T04:31:36.431491+00:00'

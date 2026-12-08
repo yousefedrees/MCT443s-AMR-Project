@@ -1,4 +1,4 @@
-"""Real Raspberry Pi 4 hardware launch file (includes core.launch.py + hardware drivers)."""
+"""Real Raspberry Pi 4 hardware launch file (robot_state_publisher + ESP32 bridge + camera_ros + core.launch.py)."""
 
 import os
 
@@ -7,7 +7,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -15,13 +15,25 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description() -> LaunchDescription:
     pkg_share = get_package_share_directory('amr_robot')
     default_calib_url = 'file://' + os.path.join(pkg_share, 'config', 'camera_calib.yaml')
+    xacro_file = os.path.join(pkg_share, 'urdf', 'amr.urdf.xacro')
 
     mode = LaunchConfiguration('mode')
+    enable_ekf = LaunchConfiguration('enable_ekf')
+    enable_lane_switch = LaunchConfiguration('enable_lane_switch')
     enable_camera = LaunchConfiguration('enable_camera')
+    camera_tilt_deg = LaunchConfiguration('camera_tilt_deg')
     camera_width = ParameterValue(LaunchConfiguration('camera_width'), value_type=int)
     camera_height = ParameterValue(LaunchConfiguration('camera_height'), value_type=int)
     camera_format = LaunchConfiguration('camera_format')
     camera_info_url = LaunchConfiguration('camera_info_url')
+    serial_port = LaunchConfiguration('serial_port')
+    baud_rate = ParameterValue(LaunchConfiguration('baud_rate'), value_type=int)
+    apply_imu_calib = ParameterValue(LaunchConfiguration('apply_imu_calib'), value_type=bool)
+
+    robot_description = ParameterValue(
+        Command(['xacro ', xacro_file, ' camera_tilt_deg:=', camera_tilt_deg]),
+        value_type=str,
+    )
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -30,9 +42,24 @@ def generate_launch_description() -> LaunchDescription:
             description='Control speed profile: safe or fast',
         ),
         DeclareLaunchArgument(
+            'enable_ekf',
+            default_value='true',
+            description='Launch robot_localization EKF node (owns odom -> base_footprint TF)',
+        ),
+        DeclareLaunchArgument(
+            'enable_lane_switch',
+            default_value='false',
+            description='Enable Task 2 autonomous sensor-triggered lane switching',
+        ),
+        DeclareLaunchArgument(
             'enable_camera',
             default_value='true',
             description='Launch camera_ros OV5647 CSI driver node',
+        ),
+        DeclareLaunchArgument(
+            'camera_tilt_deg',
+            default_value='30.0',
+            description='Physical downward camera pitch angle [deg] for URDF TF',
         ),
         DeclareLaunchArgument(
             'camera_width',
@@ -54,10 +81,40 @@ def generate_launch_description() -> LaunchDescription:
             default_value=default_calib_url,
             description='file:// URL to camera_calib.yaml intrinsics/distortion file',
         ),
+        DeclareLaunchArgument(
+            'serial_port',
+            default_value='/dev/ttyUSB0',
+            description='ESP32 USB-UART device path (falls back to /dev/ttyUSB1, /dev/ttyACM0)',
+        ),
+        DeclareLaunchArgument(
+            'baud_rate',
+            default_value='230400',
+            description='ESP32 USB-UART baud rate',
+        ),
+        DeclareLaunchArgument(
+            'apply_imu_calib',
+            default_value='true',
+            description='Apply imu_calib.yaml in esp32_bridge_node (set false during raw IMU calibration)',
+        ),
+        Node(
+            package='robot_state_publisher',
+            executable='robot_state_publisher',
+            name='robot_state_publisher',
+            parameters=[{
+                'robot_description': robot_description,
+                'use_sim_time': False,
+            }],
+            output='screen',
+        ),
         Node(
             package='amr_robot',
             executable='esp32_bridge_node',
             name='esp32_bridge_node',
+            parameters=[{
+                'serial_port': serial_port,
+                'baud_rate': baud_rate,
+                'apply_imu_calib': apply_imu_calib,
+            }],
             output='screen',
         ),
         Node(
@@ -85,6 +142,8 @@ def generate_launch_description() -> LaunchDescription:
             launch_arguments={
                 'mode': mode,
                 'use_sim_time': 'false',
+                'enable_ekf': enable_ekf,
+                'enable_lane_switch': enable_lane_switch,
             }.items(),
         ),
     ])
