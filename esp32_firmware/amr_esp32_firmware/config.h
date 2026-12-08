@@ -84,11 +84,13 @@
 // 0 = VL53L0X (Pololu VL53L0X library — matches your current sketch)
 // 1 = VL53L1X (Pololu VL53L1X library — supports Long Mode + 8x8 SPAD ROI)
 #define USE_VL53L1X            0
-#define TOF_TIMING_BUDGET_US   30000UL   // 30 ms (~33 Hz continuous)
-#define TOF_INTER_MEAS_MS      30U
-#define TOF_READ_INTERVAL_MS   30UL
+#define TOF_LONG_RANGE_MODE    1         // VL53L0X Long Range (0.1 MCPS, VCSEL 18/14 -> ~1.5-2.0 m indoors)
+#define TOF_TIMING_BUDGET_US   33000UL   // 33 ms (~30 Hz continuous, matches Long Range mode)
+#define TOF_INTER_MEAS_MS      35U       // VL53L1X only (VL53L0X uses back-to-back continuous mode)
+#define TOF_READ_INTERVAL_MS   10UL      // Non-blocking interrupt-status poll interval [ms]
+#define TOF_STALE_TIMEOUT_MS   150UL     // Fallback to clear sentinel if no fresh ToF sample [ms]
 #define TOF_MAX_VALID_MM       4000U
-#define TOF_CLEAR_MM           2000U     // Reported when target is out-of-range (clear path)
+#define TOF_CLEAR_MM           8191U     // Standard VL53L0X out-of-range sentinel (mapped to +inf in ROS)
 
 // Optional XSHUT pins reserved for future multi-ToF expansion (unused = -1)
 #define TOF_XSHUT_PIN          (-1)

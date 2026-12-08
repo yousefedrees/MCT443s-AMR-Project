@@ -1,6 +1,6 @@
 """ROS 2 ToF obstacle detection (Subteam B: M2)."""
 from collections import deque
-from math import isfinite
+from math import isfinite, isinf
 from statistics import median
 
 import rclpy
@@ -70,10 +70,14 @@ class ObstacleNode(Node):
 
     def _range_cb(self, msg):
         raw = float(msg.range)
-        # For the variable-distance ToF, discard invalid or out-of-range samples.
-        if not (isfinite(raw) and isfinite(msg.min_range) and isfinite(msg.max_range)
-                and 0 <= msg.min_range < msg.max_range
-                and msg.min_range <= raw <= msg.max_range and raw > 0):
+        # Validate sensor range metadata first.
+        if not (isfinite(msg.min_range) and isfinite(msg.max_range)
+                and 0 <= msg.min_range < msg.max_range):
+            return
+        # REP-117: +inf denotes clear path beyond max_range (sensor healthy, no obstacle).
+        if isinf(raw) and raw > 0:
+            raw = float(msg.max_range)
+        elif not (isfinite(raw) and msg.min_range <= raw <= msg.max_range and raw > 0):
             return
         now = self.get_clock().now().nanoseconds
         if self.last_valid_ns is not None and (now - self.last_valid_ns) / 1e9 > self.timeout:

@@ -15,6 +15,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description() -> LaunchDescription:
     pkg_share = get_package_share_directory('amr_robot')
     default_calib_url = 'file://' + os.path.join(pkg_share, 'config', 'camera_calib.yaml')
+    default_tof_calib_file = os.path.join(pkg_share, 'config', 'tof_calib.yaml')
     xacro_file = os.path.join(pkg_share, 'urdf', 'amr.urdf.xacro')
 
     mode = LaunchConfiguration('mode')
@@ -29,6 +30,8 @@ def generate_launch_description() -> LaunchDescription:
     serial_port = LaunchConfiguration('serial_port')
     baud_rate = ParameterValue(LaunchConfiguration('baud_rate'), value_type=int)
     apply_imu_calib = ParameterValue(LaunchConfiguration('apply_imu_calib'), value_type=bool)
+    enable_tof_calib = LaunchConfiguration('enable_tof_calib')
+    tof_calib_file = LaunchConfiguration('tof_calib_file')
 
     robot_description = ParameterValue(
         Command(['xacro ', xacro_file, ' camera_tilt_deg:=', camera_tilt_deg]),
@@ -96,6 +99,16 @@ def generate_launch_description() -> LaunchDescription:
             default_value='true',
             description='Apply imu_calib.yaml in esp32_bridge_node (set false during raw IMU calibration)',
         ),
+        DeclareLaunchArgument(
+            'enable_tof_calib',
+            default_value='true',
+            description='Launch tof_calib_node --mode apply (/tof/range_raw -> calibrated /tof/range)',
+        ),
+        DeclareLaunchArgument(
+            'tof_calib_file',
+            default_value=default_tof_calib_file,
+            description='Path to calibrated tof_calib.yaml used by tof_calib_node --mode apply',
+        ),
         Node(
             package='robot_state_publisher',
             executable='robot_state_publisher',
@@ -115,6 +128,14 @@ def generate_launch_description() -> LaunchDescription:
                 'baud_rate': baud_rate,
                 'apply_imu_calib': apply_imu_calib,
             }],
+            output='screen',
+        ),
+        Node(
+            package='amr_robot',
+            executable='tof_calib_node',
+            name='tof_calib_node',
+            condition=IfCondition(enable_tof_calib),
+            arguments=['--mode', 'apply', '--yaml', tof_calib_file],
             output='screen',
         ),
         Node(

@@ -17,7 +17,7 @@ Subscribed Topics:
 Published Topics (RELIABLE depth-10 — compatible with RELIABLE & BEST_EFFORT subs):
     /wheel/odom_raw  (nav_msgs/msg/Odometry)  Differential-drive wheel odometry (no TF; EKF owns odom->base_footprint)
     /imu/data_raw    (sensor_msgs/msg/Imu)    6-DOF IMU stream in imu_link (optional imu_calib.yaml correction)
-    /tof/range       (sensor_msgs/msg/Range)  1D ToF distance in tof_link
+    /tof/range_raw   (sensor_msgs/msg/Range)  Raw 1D VL53L0X ToF distance in tof_link (REP-117; calibrated by tof_calib_node)
 """
 
 from dataclasses import dataclass
@@ -202,7 +202,7 @@ class Esp32BridgeNode(Node):
 
         self.odom_pub = self.create_publisher(Odometry, '/wheel/odom_raw', pub_qos)
         self.imu_pub = self.create_publisher(Imu, '/imu/data_raw', pub_qos)
-        self.tof_pub = self.create_publisher(Range, '/tof/range', pub_qos)
+        self.tof_pub = self.create_publisher(Range, self.tof_topic, pub_qos)
 
         # Start background serial reader thread (handles open + auto-reconnect)
         self._rx_thread = threading.Thread(target=self._serial_rx_loop, daemon=True)
@@ -236,11 +236,11 @@ class Esp32BridgeNode(Node):
         self.declare_parameter('apply_imu_calib', True)
         self.declare_parameter('imu_calib_file', '')
         self.declare_parameter('encoder_calib_file', '')
-        self.declare_parameter('tof_calib_file', '')
 
-        self.declare_parameter('tof_min_range_m', 0.04)
+        self.declare_parameter('tof_topic', '/tof/range_raw')
+        self.declare_parameter('tof_min_range_m', 0.03)
         self.declare_parameter('tof_max_range_m', 2.00)
-        self.declare_parameter('tof_fov_rad', 0.28)
+        self.declare_parameter('tof_fov_rad', 0.436332)  # VL53L0X fixed ~25 deg full cone
 
     def _load_parameters(self) -> None:
         self.serial_port: str = str(self.get_parameter('serial_port').value)
@@ -260,12 +260,11 @@ class Esp32BridgeNode(Node):
         self.apply_imu_calib: bool = bool(self.get_parameter('apply_imu_calib').value)
         self.imu_calib_file: str = str(self.get_parameter('imu_calib_file').value)
         self.encoder_calib_file: str = str(self.get_parameter('encoder_calib_file').value)
-        self.tof_calib_file: str = str(self.get_parameter('tof_calib_file').value)
 
+        self.tof_topic: str = str(self.get_parameter('tof_topic').value)
         self.tof_min_range_m: float = float(self.get_parameter('tof_min_range_m').value)
         self.tof_max_range_m: float = float(self.get_parameter('tof_max_range_m').value)
         self.tof_fov_rad: float = float(self.get_parameter('tof_fov_rad').value)
-        self.tof_offset_mm: float = 0.0
 
     def _resolve_config(self, override_path: str, filename: str) -> Optional[str]:
         if override_path and os.path.isfile(override_path):
@@ -346,21 +345,6 @@ class Esp32BridgeNode(Node):
                         self.tpr_right = float(ec['ticks_per_rev_right'])
             except Exception as exc:
                 self.get_logger().warn(f'Failed to parse {enc_path}: {exc}')
-
-        # 3. tof_calib.yaml
-        tof_path = self._resolve_config(self.tof_calib_file, 'tof_calib.yaml')
-        if tof_path:
-            try:
-                with open(tof_path, 'r', encoding='utf-8') as f:
-                    doc = yaml.safe_load(f) or {}
-                tc = doc.get('tof_calibration', {})
-                if isinstance(tc, dict):
-                    if tc.get('offset_mm') is not None:
-                        self.tof_offset_mm = float(tc['offset_mm'])
-                    if str(tc.get('sensor_model', '')).upper() == 'VL53L1X' and self.tof_max_range_m < 4.0:
-                        self.tof_max_range_m = 4.0
-            except Exception as exc:
-                self.get_logger().warn(f'Failed to parse {tof_path}: {exc}')
 
     # ------------------------------------------------------------------
     # ROS 2 Subscriptions & 50 Hz Command TX
@@ -602,18 +586,29 @@ class Esp32BridgeNode(Node):
         imu.linear_acceleration_covariance[8] = self._accel_cov_diag[2]
         self.imu_pub.publish(imu)
 
-        # 3. 1D ToF LiDAR (/tof/range)
-        dist_m = (s.tof_mm + self.tof_offset_mm) * 1e-3
-        if dist_m > 0.0:
-            rng = Range()
-            rng.header.stamp = stamp
-            rng.header.frame_id = 'tof_link'
-            rng.radiation_type = Range.INFRARED
-            rng.field_of_view = self.tof_fov_rad
-            rng.min_range = self.tof_min_range_m
-            rng.max_range = self.tof_max_range_m
-            rng.range = float(min(max(dist_m, self.tof_min_range_m), self.tof_max_range_m))
-            self.tof_pub.publish(rng)
+        # 3. Raw 1D ToF LiDAR (/tof/range_raw) — REP-117 semantics (calibrated downstream by tof_calib_node)
+        rng = Range()
+        rng.header.stamp = stamp
+        rng.header.frame_id = 'tof_link'
+        rng.radiation_type = Range.INFRARED
+        rng.field_of_view = self.tof_fov_rad
+        rng.min_range = self.tof_min_range_m
+        rng.max_range = self.tof_max_range_m
+
+        if s.tof_mm <= 0.0 or not math.isfinite(s.tof_mm):
+            rng.range = float('nan')
+        elif s.tof_mm >= 8000.0:
+            # VL53L0X out-of-range sentinel (8190/8191 -> clear space, REP-117 +inf)
+            rng.range = float('inf')
+        else:
+            dist_m = s.tof_mm * 1e-3
+            if dist_m < self.tof_min_range_m:
+                rng.range = float('-inf')
+            elif dist_m > self.tof_max_range_m:
+                rng.range = float('inf')
+            else:
+                rng.range = float(dist_m)
+        self.tof_pub.publish(rng)
 
     def destroy_node(self) -> None:
         self._stop_evt.set()

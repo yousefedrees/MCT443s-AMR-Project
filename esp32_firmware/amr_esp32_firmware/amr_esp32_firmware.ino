@@ -75,6 +75,7 @@ static float g_yaw_rad = 0.0f;
 // --- ToF state ---
 static uint16_t g_tof_mm = TOF_CLEAR_MM;
 static uint32_t g_last_tof_ms = 0;
+static uint32_t g_last_tof_valid_ms = 0;
 
 // --- Loop timing ---
 static uint32_t g_last_loop_us = 0;
@@ -260,9 +261,18 @@ static bool initToF() {
   tof_sensor.startContinuous(TOF_INTER_MEAS_MS);
 #else
   if (!tof_sensor.init()) return false;
-  tof_sensor.setMeasurementTimingBudget(TOF_TIMING_BUDGET_US);
-  tof_sensor.startContinuous(TOF_INTER_MEAS_MS);
+#if TOF_LONG_RANGE_MODE
+  // Pololu VL53L0X Long Range recipe: extends indoor usable range to ~1.5-2.0 m
+  // so obstacle_node's 0.60 m detect / 0.80 m clear thresholds operate cleanly.
+  tof_sensor.setSignalRateLimit(0.1f);
+  tof_sensor.setVcselPulsePeriod(VL53L0X::VcselPeriodPreRange, 18);
+  tof_sensor.setVcselPulsePeriod(VL53L0X::VcselPeriodFinalRange, 14);
 #endif
+  tof_sensor.setMeasurementTimingBudget(TOF_TIMING_BUDGET_US);
+  // Back-to-back continuous mode (period=0 avoids timed inter-measurement stalls)
+  tof_sensor.startContinuous();
+#endif
+  g_last_tof_valid_ms = millis();
   return true;
 }
 
@@ -281,9 +291,24 @@ static void updateToF() {
   } else {
     g_tof_mm = mm;
   }
+  g_last_tof_valid_ms = now_ms;
 #else
-  uint16_t mm = tof_sensor.readRangeContinuousMillimeters();
-  if (tof_sensor.timeoutOccurred() || mm == 0 || mm >= 8000 || mm > TOF_MAX_VALID_MM) {
+  // Truly non-blocking readiness check: NEVER block the 50 Hz motor/IMU loop waiting on ToF
+  uint8_t irq = tof_sensor.readReg(VL53L0X::RESULT_INTERRUPT_STATUS);
+  if (tof_sensor.last_status != 0) return;
+  if ((irq & 0x07) == 0) {
+    if (now_ms - g_last_tof_valid_ms > TOF_STALE_TIMEOUT_MS) {
+      g_tof_mm = TOF_CLEAR_MM;
+    }
+    return;
+  }
+
+  uint16_t mm = tof_sensor.readReg16Bit(VL53L0X::RESULT_RANGE_STATUS + 10);
+  tof_sensor.writeReg(VL53L0X::SYSTEM_INTERRUPT_CLEAR, 0x01);
+  if (tof_sensor.last_status != 0) return;
+
+  g_last_tof_valid_ms = now_ms;
+  if (mm == 0 || mm >= 8000 || mm > TOF_MAX_VALID_MM) {
     g_tof_mm = TOF_CLEAR_MM;
   } else {
     g_tof_mm = mm;
