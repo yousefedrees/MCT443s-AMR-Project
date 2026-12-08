@@ -33,7 +33,7 @@ from rcl_interfaces.msg import SetParametersResult
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import Int8
 import yaml
 
@@ -116,7 +116,11 @@ class LaneNode(Node):
         self.create_subscription(Int8, '/task/active_lane', self._lane_cb, 10)
 
         self.lane_pub = self.create_publisher(LaneState, '/perception/lane_state', 10)
-        self.debug_pub = self.create_publisher(Image, '/perception/debug_image', 1)
+        self.debug_pub = self.create_publisher(Image, '/perception/debug_image', sensor_qos)
+        self.debug_compressed_pub = self.create_publisher(
+            CompressedImage, '/perception/debug_image/compressed', sensor_qos
+        )
+        self._last_debug_pub_wall_s: float = 0.0
 
         self.get_logger().info(
             'Unified lane_node started '
@@ -452,16 +456,29 @@ class LaneNode(Node):
         out.confidence = float(confidence)
         self.lane_pub.publish(out)
 
-        # Publish /perception/debug_image only when enabled & observed (zero overhead in race runs)
+        # Publish debug overlay only when enabled & observed (zero overhead in race runs)
+        raw_subs = self.debug_pub.get_subscription_count()
+        comp_subs = self.debug_compressed_pub.get_subscription_count()
         if self.publish_debug_image and (
-            self.always_publish_debug or self.debug_pub.get_subscription_count() > 0
+            self.always_publish_debug or raw_subs > 0 or comp_subs > 0
         ):
-            dbg = self._render_debug_image(
-                bgr_img, bev_bgr, tape_mask, lines, active_pair, e_y, e_psi, confidence
-            )
-            dbg_msg = self.bridge.cv2_to_imgmsg(dbg, encoding='bgr8')
-            dbg_msg.header = msg.header
-            self.debug_pub.publish(dbg_msg)
+            if (now_wall - self._last_debug_pub_wall_s) >= (1.0 / 15.0):
+                self._last_debug_pub_wall_s = now_wall
+                dbg = self._render_debug_image(
+                    bgr_img, bev_bgr, tape_mask, lines, active_pair, e_y, e_psi, confidence
+                )
+                if self.always_publish_debug or raw_subs > 0:
+                    dbg_msg = self.bridge.cv2_to_imgmsg(dbg, encoding='bgr8')
+                    dbg_msg.header = msg.header
+                    self.debug_pub.publish(dbg_msg)
+                if comp_subs > 0:
+                    ok, buf = cv2.imencode('.jpg', dbg, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+                    if ok:
+                        cmsg = CompressedImage()
+                        cmsg.header = msg.header
+                        cmsg.format = 'jpeg'
+                        cmsg.data = buf.tobytes()
+                        self.debug_compressed_pub.publish(cmsg)
 
     # ------------------------------------------------------------------
     # Core OpenCV Machine-Vision Pipeline
