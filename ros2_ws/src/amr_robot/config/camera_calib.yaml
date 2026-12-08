@@ -1,5 +1,28 @@
-# Placeholder OV5647 130-deg CSI camera intrinsic calibration (Subteam B: M5)
-# TODO(M5): Populate camera_matrix & distortion_coefficients from checkerboard calibration.
+# OV5647 5MP 130-deg CSI camera intrinsic calibration (320x240, 8x6 checkerboard, 0.02m square)
+# Calibrated via ros-jazzy-camera-calibration (122 frames, plumb_bob model).
 image_width: 320
 image_height: 240
-camera_name: "ov5647_csi"
+camera_name: ov5647__base_soc_i2c0mux_i2c_1_ov5647_36_320x240
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [189.45731,   0.     , 163.32668,
+           0.     , 189.43625, 106.59647,
+           0.     ,   0.     ,   1.     ]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.308465, 0.079082, 0.000789, -0.000507, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1., 0., 0.,
+         0., 1., 0.,
+         0., 0., 1.]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [137.66605,   0.     , 164.06104,   0.     ,
+           0.     , 159.71712, 101.30338,   0.     ,
+           0.     ,   0.     ,   1.     ,   0.     ]

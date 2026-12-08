@@ -3,5 +3,5 @@
 <robot name="mct443s_amr" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:include filename="$(find amr_robot)/urdf/amr.urdf.xacro"/>
   <xacro:include filename="$(find amr_sim)/urdf/gazebo_physics.xacro"/>
-  <!-- TODO(M1, M2): Add Gazebo Harmonic diff-drive, camera, IMU, and ToF range plugins here. -->
+  <xacro:include filename="$(find amr_sim)/urdf/gazebo_plugins.xacro"/>
 </robot>

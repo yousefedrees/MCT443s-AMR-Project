@@ -1,0 +1,58 @@
+# Tunable vision parameters for unified lane_node (Subteam B: Perception)
+# Designed for rapid 30-second competition-day tuning without rebuilding code.
+#
+# Coordinate & Sign Convention (Robot-Centric ROS REP-103):
+#   +X forward, +Y left, +Z up (base_footprint on ground below rear drive axle)
+#   e_y   > 0 : active lane center is to the LEFT of the robot  (+angular.z turns left)
+#   e_psi > 0 : active lane direction points LEFT of robot      (+angular.z turns left)
+
+lane_node:
+  ros__parameters:
+    # --- Camera Calibration & Mounting Pose (base_footprint frame, SI units) ---
+    # Defaults match amr_robot/urdf/properties.xacro at camera_tilt_deg = 30.0.
+    # Camera intrinsics are read automatically from /camera/camera_info when available,
+    # falling back to camera_calib_file or the default_hfov_rad pinhole model.
+    camera_calib_file: ""        # Empty = auto-resolve package config/camera_calib.yaml
+    default_hfov_rad: 1.8326     # ~105 deg horizontal FOV (130 deg diagonal @ 4:3)
+    camera_x_m: 0.2664           # Camera optical aperture X in base_footprint [m]
+    camera_y_m: 0.0004           # Camera optical aperture Y in base_footprint [m]
+    camera_z_m: 0.2043           # Camera optical aperture height above ground [m]
+    camera_tilt_deg: 30.0        # Downward camera pitch angle [deg]
+
+    # --- Bird's-Eye View (BEV) Ground-Plane ROI ---
+    bev_x_min_m: 0.36            # Near ground cutoff ahead of base_footprint [m]
+    bev_x_max_m: 1.56            # Far ground cutoff ahead of base_footprint [m]
+    bev_y_half_m: 0.80           # Half-width of BEV corridor (+/-0.80 m = 1.60 m)
+    bev_resolution_m_per_px: 0.005  # 5 mm/px -> 320 x 240 BEV grid
+
+    # --- Black-Tape Segmentation Thresholds (tune here for hall lighting/glare) ---
+    adaptive_block_size: 31      # Odd window size [px] for local mean adaptive threshold
+    adaptive_c: 18.0             # Pixel must be at least C darker than local mean
+    max_tape_gray: 95            # Absolute brightness cap (rejects light floor & boxes)
+    max_tape_chroma: 35          # Max (max(BGR)-min(BGR)) cap (rejects boxes & colored markers)
+    fov_border_erode_px: 5       # Erode valid camera FOV mask to avoid border artifacts
+
+    # --- Horizontal Run-Width & Multi-Line Tracking ---
+    num_slices: 24               # Number of horizontal scan bands across BEV height
+    min_slice_fill_ratio: 0.35   # Fraction of rows in a band that must be dark tape
+    min_tape_width_m: 0.008      # Reject 1 px salt noise [m]
+    max_tape_width_m: 0.085      # Reject wide shadows / obstacle bases [m]
+    max_track_jump_m: 0.065      # Max lateral jump between adjacent bands [m]
+    max_track_gap_slices: 4      # Allow short tape gaps (glare/occlusion) [bands]
+    min_bands_per_line: 4        # Minimum band detections to form a valid tape line
+    min_line_span_m: 0.16        # Minimum longitudinal span along X [m]
+    max_line_rmse_m: 0.025       # Max lateral fit residual RMSE [m]
+    max_heading_deg: 45.0        # Reject near-horizontal lines (grout / start strips)
+    line_merge_dist_m: 0.12      # Merge duplicate detections closer than this [m]
+
+    # --- Track Geometry & Active Lane Tracking ---
+    lane_width_m: 0.40           # Nominal center-to-center black-tape lane width [m]
+    lane_width_tol_m: 0.12       # Acceptable +/- tolerance around nominal lane width [m]
+    track_lanes: 0               # 0 = auto (1-lane or 2-lane), 1 = force 1-lane, 2 = force 2-lane
+    eval_x_m: 0.0                # Longitudinal X [m] where e_y is evaluated (0.0 = base_footprint)
+    ema_alpha: 0.75              # Temporal smoothing factor in (0, 1]; 1.0 = no smoothing
+    lost_timeout_s: 0.5          # Seconds after which lost lock resets e_y/e_psi to 0.0
+
+    # --- Debug Overlay ---
+    publish_debug_image: true    # Enable /perception/debug_image rendering
+    always_publish_debug: false  # If false, render only when a subscriber is attached

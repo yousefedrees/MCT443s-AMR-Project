@@ -1,4 +1,4 @@
-"""Launch file to spawn the MCT443s AMR (85 mm CAD URDF) in an empty Gazebo Harmonic world."""
+"""Launch file to spawn the MCT443s AMR in an empty Gazebo Harmonic world with ros_gz_bridge."""
 
 import os
 
@@ -19,6 +19,7 @@ def generate_launch_description() -> LaunchDescription:
 
     xacro_file = os.path.join(sim_share, 'urdf', 'amr_gz.urdf.xacro')
     empty_world = os.path.join(sim_share, 'worlds', 'empty.sdf')
+    bridge_config = os.path.join(sim_share, 'config', 'gz_bridge.yaml')
 
     camera_tilt_arg = DeclareLaunchArgument(
         'camera_tilt_deg',
@@ -78,6 +79,16 @@ def generate_launch_description() -> LaunchDescription:
                 '-x', '0.0',
                 '-y', '0.0',
                 '-z', LaunchConfiguration('spawn_z'),
+            ],
+        ),
+        Node(
+            package='ros_gz_bridge',
+            executable='parameter_bridge',
+            name='ros_gz_bridge',
+            output='screen',
+            parameters=[
+                {'config_file': bridge_config},
+                {'use_sim_time': True},
             ],
         ),
     ])

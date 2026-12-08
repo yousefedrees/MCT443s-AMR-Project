@@ -17,9 +17,9 @@ MCT443s-AMR-Project/
 │   └── src/
 │       ├── amr_interfaces/     # [ament_cmake · Laptop + Pi 4] LaneState.msg, ObstacleState.msg
 │       ├── amr_robot/          # [ament_python · Laptop + Pi 4] All nodes, pure ROS 2 URDF, YAML configs, core & real launch
-│       │   ├── amr_robot/      #   lane_vision_core.py, lane_node.py, obstacle_node.py, control_node.py, esp32_bridge_node.py
+│       │   ├── amr_robot/      #   lane_node.py (unified OpenCV + ROS 2), obstacle_node.py, control_node.py, esp32_bridge_node.py
 │       │   ├── urdf/           #   amr.urdf.xacro (pure ROS 2, no Gazebo plugins)
-│       │   ├── config/         #   safe_mode.yaml, fast_mode.yaml, camera_calib.yaml, ekf.yaml
+│       │   ├── config/         #   lane_vision.yaml, safe_mode.yaml, fast_mode.yaml, camera_calib.yaml, ekf.yaml
 │       │   └── launch/         #   core.launch.py (shared), real.launch.py (Pi 4: camera_ros + esp32_bridge)
 │       └── amr_sim/            # [ament_python · Laptop Only — COLCON_IGNORE on Pi 4]
 │           ├── urdf/           #   amr_gz.urdf.xacro (includes amr_robot URDF + Gazebo plugins)
@@ -63,7 +63,7 @@ Safety Watchdog:        If no valid CMD packet received for > 300 ms -> PWM = 0 
 | Subteam | Members | Focus Area | Branch |
 |---|---|---|---|
 | **Subteam A** | M1 (ROS 2), M4 (MATLAB) | 3-Package ROS 2 Arch., Gazebo Harmonic Sim, Math Plant & EKF Localization | `subteam-a-sim-arch` |
-| **Subteam B** | M2 (ROS 2), M5 (OpenCV) | `camera_ros` CSI Setup (W11), OpenCV `lane_vision_core.py`, `lane_node` & `obstacle_node` | `subteam-b-perception` |
+| **Subteam B** | M2 (ROS 2), M5 (OpenCV) | `camera_ros` CSI Setup (W11), unified OpenCV `lane_node` & `obstacle_node` | `subteam-b-perception` |
 | **Subteam C** | M3 (ROS 2), M6 (MATLAB) | `control_node` (Stanley/PID + Sensor-Triggered Task 1/2 FSM), Simulink Bonus & Speed Tuning | `subteam-c-control` |
 | **Subteam D** | M7 (ESP32), M8 (Mech/Docs) | ESP32 Firmware, Omni→Caster Swap, Camera/ToF Mounts, 10 m Track, Report & Video | `subteam-d-hardware-docs` |
 
