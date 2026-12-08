@@ -29,6 +29,7 @@ setup(
             'obstacle_node = amr_robot.obstacle_node:main',
             'control_node = amr_robot.control_node:main',
             'esp32_bridge_node = amr_robot.esp32_bridge_node:main',
+            'imu_gyro_calib = amr_robot.imu_gyro_calib:main',
         ],
     },
 )

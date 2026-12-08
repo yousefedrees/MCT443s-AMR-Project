@@ -1,7 +1,85 @@
-# Placeholder Safe Mode controller parameters (Run 1: guaranteed 0 tape touches)
-# TODO(M6, M3): Populate tuned Stanley/PID gains and moderate cruise speed.
+# Safe Mode controller parameters (Task 1 — guaranteed 0 tape touches)
+# Tuned for 0.40 m lane width vs. 0.278 m robot width (+/-0.061 m tape-center / +/-0.051 m inner-edge margin).
 control_node:
   ros__parameters:
     mode: "safe"
-    v_cruise: 0.50
-    v_switch: 0.30
+    control_rate_hz: 50.0
+    active_lane_rate_hz: 20.0
+    active_lane: 1                   # Start in right lane (+1)
+    enable_lane_switch: false        # Disabled for Task 1; enabled via launch for Task 2
+
+    # Topic interfaces (NO silent fallback to raw odometry)
+    odom_topic: "/odometry/filtered"
+    raw_odom_topic: "/wheel/odom_raw"
+    raw_imu_topic: "/imu/data_raw"
+    lane_topic: "/perception/lane_state"
+    obstacle_topic: "/perception/obstacle_state"
+
+    # Task 1 course completion parameters
+    target_distance_m: 10.0          # Full 10.0 m Task 1 track length
+    finish_stop_tol_m: 0.02          # Stop latching tolerance at finish [m]
+    finish_coast_zone_m: 0.65        # Allow straight IMU/EKF finish coasting after lane tape ends in BEV (~9.68 m)
+    finish_decel_m_s2: 1.0           # Smooth normal braking deceleration into finish [m/s^2]
+
+    # Linear velocity profile
+    v_cruise: 0.35                   # Safe cruise speed [m/s] (override via CLI for 0.10/0.20/0.35/0.50 tests)
+    v_min: 0.08                      # Minimum non-zero forward speed during high-error slowdown [m/s]
+    v_switch: 0.25                   # Reserved for Task 2 lane switching [m/s]
+    speed_scale_ey: 5.0              # Slowdown factor on |e_y| [1/m]
+    speed_scale_epsi: 1.5            # Slowdown factor on |e_psi| [1/rad]
+
+    # Stanley-inspired lateral & heading controller gains
+    k_psi: 1.6                       # Heading error gain [s^-1]
+    k_e: 2.0                         # Cross-track lateral error gain [s^-1]
+    k_w: 1.0                         # Angular conversion gain on atan2 term [s^-1]
+    k_soft: 0.15                     # Stanley softening velocity [m/s]
+    k_d_yaw: 0.15                    # EKF yaw-rate damping gain for heading stabilization [dimensionless]
+    k_psi_coast: 1.8                 # Heading-hold gain during finish coasting [s^-1]
+
+    # Kinematic & dynamic command limits
+    max_lin_accel: 1.0               # Max linear acceleration [m/s^2]
+    max_lin_decel: 1.5               # Max normal linear deceleration [m/s^2]
+    max_ang_accel: 2.5               # Max angular acceleration [rad/s^2]
+    max_ang_vel: 1.2                 # Max angular velocity [rad/s]
+
+    # Safety monitoring thresholds
+    min_confidence: 0.30             # Minimum valid /perception/lane_state confidence
+    confidence_grace_s: 0.25         # Brief slowdown grace before lost-lane safe stop [s]
+    lane_timeout_s: 0.30             # Max age of /perception/lane_state [s]
+    odom_timeout_s: 0.25             # Max age of /odometry/filtered [s]
+    raw_odom_timeout_s: 0.25         # Independent liveness timeout for /wheel/odom_raw [s]
+    raw_imu_timeout_s: 0.25          # Independent liveness timeout for /imu/data_raw [s]
+    obstacle_timeout_s: 0.50         # Max age of /perception/obstacle_state [s]
+    require_obstacle_topic: true     # Require fresh /perception/obstacle_state before moving
+    obstacle_stop_dist_m: 0.35       # Emergency stop distance threshold [m] (well below ~1.19 m floor ray)
+    max_ekf_vx_cov: 0.02             # Max acceptable EKF twist.covariance[0] [m^2/s^2]
+    max_ekf_wz_cov: 0.02             # Max acceptable EKF twist.covariance[35] [rad^2/s^2]
+    check_cmd_vel_conflicts: true    # Safe-stop if >1 publisher is detected on /cmd_vel
+
+    # Task 2 autonomous lane-switching parameters (inactive unless enable_lane_switch=true)
+    lane_width_m: 0.40               # Center-to-center lane separation [m]
+    switch_length_m: 1.40            # Longitudinal distance for smooth S-curve transition [m]
+    switch_profile_skew: 1.45        # Front-overhang-aware skewed cosine exponent (flattens early near target tape)
+    switch_initiate_hold_s: 0.06     # Brief hold in SWITCH_INITIATE while flipping /task/active_lane [s]
+    k_psi_switch: 3.0                # Heading tracking gain during SWITCH_TRANSITION [s^-1]
+    k_e_switch: 3.0                  # Lateral error gain during SWITCH_TRANSITION [s^-1]
+    k_w_switch: 2.2                  # Stanley atan2 gain during SWITCH_TRANSITION [s^-1]
+    k_d_yaw_switch: 0.12             # EKF yaw-rate damping during SWITCH_TRANSITION
+    switch_blend_start_u: 0.70       # Normalized progress u where EKF->camera handover begins
+    switch_blend_min_conf: 0.45      # Min camera confidence to blend into target lane
+    switch_cam_agree_m: 0.12         # Max EKF-vs-camera lateral discrepancy for safe handover [m]
+    switch_complete_min_conf: 0.45   # Min camera confidence to confirm target-lane lock
+    switch_complete_ey_tol: 0.08     # Max |e_y| to enter LANE_SETTLE [m]
+    switch_complete_epsi_tol: 0.18   # Max |e_psi| to enter LANE_SETTLE [rad]
+    switch_lane_loss_timeout_s: 1.20 # Max continuous low-confidence duration during switch before SAFE_STOP [s]
+    max_switch_time_s: 16.0          # Hard upper time bound for one lane switch [s]
+    max_switch_overshoot_m: 0.55     # Max longitudinal distance past switch_length_m awaiting lock [m]
+    hard_estop_dist_m: 0.38          # Unconditional emergency-stop ToF distance in any state [m]
+    target_lane_check_lat_m: 0.18    # Lateral travel past which forward ToF checks target lane [m]
+    target_lane_blocked_dist_m: 0.75 # ToF distance triggering blocked-target-lane E-stop [m]
+    min_switch_remaining_dist_m: 0.80 # Min distance remaining before finish to initiate a switch [m]
+    settle_dist_m: 0.40              # Min longitudinal distance in LANE_SETTLE before re-arming LANE_FOLLOW [m]
+    settle_min_time_s: 0.50          # Min time in LANE_SETTLE [s]
+    max_settle_time_s: 8.0           # Bounded timeout for LANE_SETTLE [s]
+    settle_ey_tol: 0.035             # Max |e_y| to exit LANE_SETTLE [m]
+    settle_epsi_tol: 0.07            # Max |e_psi| to exit LANE_SETTLE [rad]

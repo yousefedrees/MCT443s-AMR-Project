@@ -19,11 +19,10 @@
   gz_type_name: "gz.msgs.Odometry"
   direction: GZ_TO_ROS
 
-- ros_topic_name: "/tf"
-  gz_topic_name: "/tf"
-  ros_type_name: "tf2_msgs/msg/TFMessage"
-  gz_type_name: "gz.msgs.Pose_V"
-  direction: GZ_TO_ROS
+# Note: Gazebo DiffDrive /tf (odom -> base_footprint) is NOT unconditionally bridged here.
+# When enable_ekf:=true, robot_localization ekf_filter_node is the sole owner of odom -> base_footprint TF.
+# When EKF is disabled (sim.launch.py enable_ekf:=false or gazebo_empty.launch.py), a conditional
+# ros_gz_bridge node bridges /tf so exactly one publisher owns odom -> base_footprint at all times.
 
 - ros_topic_name: "/joint_states"
   gz_topic_name: "/joint_states"

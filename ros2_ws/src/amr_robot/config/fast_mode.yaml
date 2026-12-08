@@ -1,7 +1,84 @@
-# Placeholder Fast Mode controller parameters (Runs 2-3: Top-5 Speed Bonus)
-# TODO(M6, M3): Populate tuned high-speed profile after Safe Mode validation in W13.
+# Fast Mode controller parameters (higher cruise speed profile — validate progressively)
 control_node:
   ros__parameters:
     mode: "fast"
-    v_cruise: 0.90
-    v_switch: 0.45
+    control_rate_hz: 50.0
+    active_lane_rate_hz: 20.0
+    active_lane: 1
+    enable_lane_switch: false        # Disabled for Task 1; enabled via launch for Task 2
+
+    # Topic interfaces (NO silent fallback to raw odometry)
+    odom_topic: "/odometry/filtered"
+    raw_odom_topic: "/wheel/odom_raw"
+    raw_imu_topic: "/imu/data_raw"
+    lane_topic: "/perception/lane_state"
+    obstacle_topic: "/perception/obstacle_state"
+
+    # Task 1 course completion parameters
+    target_distance_m: 10.0
+    finish_stop_tol_m: 0.02
+    finish_coast_zone_m: 0.65
+    finish_decel_m_s2: 1.2
+
+    # Linear velocity profile
+    v_cruise: 0.50                   # Initial fast cruise target [m/s] (validate before increasing further)
+    v_min: 0.12
+    v_switch: 0.28                   # Independently tuned lane-switch speed (validated for footprint clearance)
+    speed_scale_ey: 6.0
+    speed_scale_epsi: 2.0
+
+    # Stanley-inspired lateral & heading controller gains (tuned for 0.50 m/s damping)
+    k_psi: 1.9
+    k_e: 2.0
+    k_w: 1.0
+    k_soft: 0.15
+    k_d_yaw: 0.22
+    k_psi_coast: 1.8
+
+    # Kinematic & dynamic command limits
+    max_lin_accel: 1.0
+    max_lin_decel: 1.5
+    max_ang_accel: 2.5
+    max_ang_vel: 1.2
+
+    # Safety monitoring thresholds
+    min_confidence: 0.30
+    confidence_grace_s: 0.20
+    lane_timeout_s: 0.30
+    odom_timeout_s: 0.25
+    raw_odom_timeout_s: 0.25
+    raw_imu_timeout_s: 0.25
+    obstacle_timeout_s: 0.50
+    require_obstacle_topic: true
+    obstacle_stop_dist_m: 0.35
+    max_ekf_vx_cov: 0.02
+    max_ekf_wz_cov: 0.02
+    check_cmd_vel_conflicts: true
+
+    # Task 2 autonomous lane-switching parameters (inactive unless enable_lane_switch=true)
+    lane_width_m: 0.40
+    switch_length_m: 1.40
+    switch_profile_skew: 1.45
+    switch_initiate_hold_s: 0.06
+    k_psi_switch: 3.0
+    k_e_switch: 3.0
+    k_w_switch: 2.2
+    k_d_yaw_switch: 0.14
+    switch_blend_start_u: 0.70
+    switch_blend_min_conf: 0.45
+    switch_cam_agree_m: 0.12
+    switch_complete_min_conf: 0.45
+    switch_complete_ey_tol: 0.08
+    switch_complete_epsi_tol: 0.18
+    switch_lane_loss_timeout_s: 1.20
+    max_switch_time_s: 14.0
+    max_switch_overshoot_m: 0.55
+    hard_estop_dist_m: 0.38
+    target_lane_check_lat_m: 0.18
+    target_lane_blocked_dist_m: 0.75
+    min_switch_remaining_dist_m: 0.80
+    settle_dist_m: 0.40
+    settle_min_time_s: 0.50
+    max_settle_time_s: 8.0
+    settle_ey_tol: 0.035
+    settle_epsi_tol: 0.07

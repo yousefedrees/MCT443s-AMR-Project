@@ -5,6 +5,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
@@ -31,6 +32,11 @@ def generate_launch_description() -> LaunchDescription:
         default_value='0.005',
         description='Initial spawn height in meters (small positive offset avoids penetration).',
     )
+    enable_gz_tf_arg = DeclareLaunchArgument(
+        'enable_gz_tf',
+        default_value='true',
+        description='Bridge Gazebo DiffDrive /tf when running empty world standalone without EKF.',
+    )
 
     # Ensure Gazebo Harmonic resolves package://amr_robot/meshes/visual/*.stl
     existing_gz_path = os.environ.get('GZ_SIM_RESOURCE_PATH', '')
@@ -53,6 +59,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         camera_tilt_arg,
         spawn_z_arg,
+        enable_gz_tf_arg,
         set_gz_resource_path,
         Node(
             package='robot_state_publisher',
@@ -90,5 +97,14 @@ def generate_launch_description() -> LaunchDescription:
                 {'config_file': bridge_config},
                 {'use_sim_time': True},
             ],
+        ),
+        Node(
+            package='ros_gz_bridge',
+            executable='parameter_bridge',
+            name='ros_gz_tf_bridge',
+            condition=IfCondition(LaunchConfiguration('enable_gz_tf')),
+            output='screen',
+            arguments=['/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V'],
+            parameters=[{'use_sim_time': True}],
         ),
     ])

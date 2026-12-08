@@ -1,0 +1,24 @@
+# Physical VL53L1X 1D ToF LiDAR Calibration Parameters (Hardware Calibration: PENDING)
+# Populated via STMicroelectronics VL53L1X Ultra Lite Driver (STSW-IMG009 / UM2510):
+#   - VL53L1X_CalibrateOffset(dev, 140, &offset_mm)   [17% gray target at 140 mm]
+#   - VL53L1X_CalibrateXtalk(dev, dist_mm, &xtalk_cps) [only if protective cover glass is installed]
+# Stored in ESP32 NVS/flash and applied at boot via VL53L1X_SetOffset() / VL53L1X_SetXtalk().
+
+status: "PENDING_PHYSICAL_HARDWARE"
+
+tof_calibration:
+  sensor_model: "VL53L1X"
+  driver: "STSW-IMG009_ULD"
+  distance_mode: "long"              # ST ULD distance mode (1 = short <=1.3m, 2 = long <=4.0m)
+  timing_budget_ms: 33               # Matches 30 Hz topic contract
+  inter_measurement_ms: 33
+  spad_roi_x: 8                      # Narrowed SPAD ROI (~15-18 deg cone inside 40 cm lane)
+  spad_roi_y: 8
+  spad_roi_center: 199               # Optical center default (verify per module)
+  cover_glass_installed: false
+
+  # Physical calibration results (PENDING hardware execution)
+  offset_mm: null                    # int16_t from VL53L1X_CalibrateOffset / VL53L1X_GetOffset
+  xtalk_cps: null                    # uint16_t from VL53L1X_CalibrateXtalk / VL53L1X_GetXtalk
+  calibration_target_mm: 140
+  verified_residual_mm: null
