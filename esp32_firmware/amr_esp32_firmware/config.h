@@ -39,8 +39,8 @@
 //   M3 (idx 2) = RR -> Right drive wheel
 //   M4 (idx 3) = RL -> Left drive wheel
 // If you plugged the 2 rear drive motors into M1 & M2 instead, change indices here.
-#define RIGHT_MOTOR_IDX        2
-#define LEFT_MOTOR_IDX         3
+#define RIGHT_MOTOR_IDX        1
+#define LEFT_MOTOR_IDX         0
 
 // Motor command & encoder polarity so that +v_mps drives FORWARD (+X)
 // and +w_radps turns COUNTER-CLOCKWISE (+Z, ROS REP-103: vR > vL).
