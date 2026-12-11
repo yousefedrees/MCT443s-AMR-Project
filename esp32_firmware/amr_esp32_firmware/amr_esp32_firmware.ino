@@ -119,21 +119,14 @@ static float wrapAngle(float a) {
 // ============================================================================
 // Hiwonder 4-Channel SA8870C I2C Motor Driver (0x34)
 // ============================================================================
- static bool initHiwonderDriver() {
-  // Register 20: motor type (1 byte only)
+static bool initHiwonderDriver() {
   Wire.beginTransmission(HIWONDER_I2C_ADDR);
   Wire.write(HIWONDER_MOTOR_TYPE_ADDR);
-  Wire.write(static_cast<uint8_t>(HIWONDER_MOTOR_TYPE_JGB));
-  if (Wire.endTransmission() != 0) {
-    return false;
+  for (int i = 0; i < 4; ++i) {
+    Wire.write(static_cast<uint8_t>(HIWONDER_MOTOR_TYPE_JGB));
   }
-  delay(5);
-
-  // Register 21: encoder polarity (0 or 1 only)
-  Wire.beginTransmission(HIWONDER_I2C_ADDR);
-  Wire.write(static_cast<uint8_t>(21));
-  Wire.write(static_cast<uint8_t>(0));
-  if (Wire.endTransmission() != 0) {
+  uint8_t err = Wire.endTransmission();
+  if (err != 0) {
     return false;
   }
   delay(50);

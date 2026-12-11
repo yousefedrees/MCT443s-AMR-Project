@@ -46,8 +46,8 @@
 // and +w_radps turns COUNTER-CLOCKWISE (+Z, ROS REP-103: vR > vL).
 // In your previous sketch, negative command drove forward -> default sign = -1.
 // Verify on bench with wheels off the ground before placing robot on the floor!
-#define LEFT_MOTOR_SIGN        (1)
-#define RIGHT_MOTOR_SIGN       (1)
+#define LEFT_MOTOR_SIGN        (-1)
+#define RIGHT_MOTOR_SIGN       (-1)
 #define LEFT_ENC_SIGN          (-1)
 #define RIGHT_ENC_SIGN         (-1)
 
@@ -66,7 +66,7 @@
 #define MAX_CMD_LINEAR_MPS     1.20f     // Clamp incoming linear velocity [m/s]
 #define MAX_CMD_ANGULAR_RADPS  4.00f     // Clamp incoming angular velocity [rad/s]
 
-#define USE_WHEEL_PI_TRIM      0
+#define USE_WHEEL_PI_TRIM      1
 #define WHEEL_KP               15.0f     // [cmd units / (m/s)]
 #define WHEEL_KI               25.0f     // [cmd units / m]
 #define WHEEL_I_CLAMP          20.0f     // Anti-windup clamp [cmd units]
