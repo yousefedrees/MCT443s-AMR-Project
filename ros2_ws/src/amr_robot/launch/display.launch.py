@@ -1,4 +1,4 @@
-"""RViz2 visualization launch file for amr_robot (85 mm CAD URDF)."""
+"""RViz2 visualization launch file for amr_robot (4WD 84 mm effective / 85 mm CAD URDF)."""
 
 import os
 

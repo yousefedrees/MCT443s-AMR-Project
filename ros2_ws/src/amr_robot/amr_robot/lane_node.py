@@ -135,13 +135,13 @@ class LaneNode(Node):
     def _declare_parameters(self) -> None:
         self.declare_parameter('camera_calib_file', '')
         self.declare_parameter('default_hfov_rad', 1.8326)
-        self.declare_parameter('camera_x_m', 0.2664)
+        self.declare_parameter('camera_x_m', 0.1764)
         self.declare_parameter('camera_y_m', 0.0004)
-        self.declare_parameter('camera_z_m', 0.2043)
+        self.declare_parameter('camera_z_m', 0.2038)
         self.declare_parameter('camera_tilt_deg', 30.0)
 
-        self.declare_parameter('bev_x_min_m', 0.36)
-        self.declare_parameter('bev_x_max_m', 1.56)
+        self.declare_parameter('bev_x_min_m', 0.27)
+        self.declare_parameter('bev_x_max_m', 1.47)
         self.declare_parameter('bev_y_half_m', 0.80)
         self.declare_parameter('bev_resolution_m_per_px', 0.005)
 

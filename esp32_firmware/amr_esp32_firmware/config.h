@@ -52,8 +52,8 @@
 #define RIGHT_ENC_SIGN         (-1)
 
 // --- Robot Kinematics & Encoder Geometry (match robot_physical_parameters.yaml) ---
-#define WHEEL_RADIUS_M         0.0425f   // 85 mm outer diameter
-#define WHEEL_SEPARATION_M     0.2400f   // Rear drive track width
+#define WHEEL_RADIUS_M         0.0420f   // 84.0 mm loaded effective OD (85.0 mm unloaded CAD)
+#define WHEEL_SEPARATION_M     0.2570f   // 4WD track width (with 30 mm couplers)
 #define ENCODER_PPR            1500.0f   // Pulses per full wheel revolution (Hiwonder total ticks)
 #define MAX_REALISTIC_WHEEL_MPS 2.5f     // Glitch rejection cap on single encoder read
 

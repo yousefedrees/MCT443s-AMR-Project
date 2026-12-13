@@ -22,13 +22,13 @@
   </joint>
 
   <link name="camera_tilt_link">
-    <!-- Adopted mass = 0.015 kg camera + 0.004116 kg PLA locking frame = 0.019116 kg -->
+    <!-- Adopted mass = 0.015 kg camera + 0.004968 kg PLA locking frame = 0.019968 kg -->
     <inertial>
-      <origin xyz="0.011691 0.000022 -0.002170" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0.011172 -0.000038 -0.002077" rpy="0.0 0.0 0.0"/>
       <mass value="${camera_tilt_mass}"/>
-      <inertia ixx="0.00000190" ixy="0.00000004" ixz="0.00000014"
-               iyy="0.00000205" iyz="0.00000002"
-               izz="0.00000278"/>
+      <inertia ixx="0.00000213" ixy="-0.00000025" ixz="0.00000016"
+               iyy="0.00000228" iyz="0.00000002"
+               izz="0.00000312"/>
     </inertial>
 
     <!-- Visual: 3D-printed PLA locking bracket frame (02_Frame_Locking_Tab, normalized to 0 deg) -->

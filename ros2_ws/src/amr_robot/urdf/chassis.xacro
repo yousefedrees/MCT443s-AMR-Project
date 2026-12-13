@@ -4,11 +4,11 @@
     Chassis structure:
       base_footprint -> base_link -> chassis_link
     Visual meshes match SolidWorks Assem2.SLDASM in meters (X fwd, Y left, Z up).
-    Collision uses 4 non-overlapping primitive boxes enclosing the chassis with full
-    clearance around the 85 mm rear drive wheel wells and the bottom-mounted ball caster.
+    Collision uses 5 non-overlapping primitive boxes enclosing the chassis with full
+    clearance around all 4 wheel wells and the 30 mm long couplers.
   -->
 
-  <!-- Kinematic ground-plane projection frame directly below the rear drive-wheel axle midpoint -->
+  <!-- Kinematic ground-plane projection frame directly below the 4-wheel rectangle center -->
   <link name="base_footprint"/>
 
   <joint name="base_footprint_joint" type="fixed">
@@ -17,7 +17,7 @@
     <origin xyz="0.0 0.0 ${wheel_radius}" rpy="0.0 0.0 0.0"/>
   </joint>
 
-  <!-- Kinematic reference frame at midpoint of rear drive-wheel axle (Z = 0.0425 m) -->
+  <!-- Kinematic reference frame at center of the 4-wheel rectangle (Z = 0.0420 m above ground) -->
   <link name="base_link"/>
 
   <joint name="chassis_joint" type="fixed">
@@ -27,16 +27,16 @@
   </joint>
 
   <link name="chassis_link">
-    <!-- Composite inertia from adopted masses (total chassis_link = 2.878884 kg):
-         Acrylic plates (0.296+0.429+0.603) + PLA sides (0.750) + PLA holders & 2mm spacer (0.075884)
-         + 2x DC motors with encoders (0.200) + battery (0.300) + RPi w/ cooling (0.075)
-         + motor driver/converter/wiring (0.120) + steel fasteners (0.030). -->
+    <!-- Composite inertia from adopted masses (total chassis_link = 3.143032 kg):
+         Acrylic plates (0.296+0.429+0.603) + PLA sides (0.750) + PLA holders & battery holder (0.115032)
+         + 4x DC motors with encoders (0.400) + battery (0.300) + RPi w/ cooling (0.075)
+         + 4WD motor drivers/converter/wiring (0.140) + steel fasteners (0.035). -->
     <inertial>
-      <origin xyz="0.081072 -0.000096 0.052857" rpy="0.0 0.0 0.0"/>
+      <origin xyz="-0.000415 -0.000065 0.048939" rpy="0.0 0.0 0.0"/>
       <mass value="${chassis_mass}"/>
-      <inertia ixx="0.02450511" ixy="-0.00005515" ixz="-0.00138438"
-               iyy="0.04091130" iyz="-0.00000667"
-               izz="0.04939182"/>
+      <inertia ixx="0.02613991" ixy="-0.00000725" ixz="-0.00025411"
+               iyy="0.04363049" iyz="-0.00000296"
+               izz="0.05242553"/>
     </inertial>
 
     <!-- Visual 1: 3D-printed PLA side shell (sides-1) -->
@@ -57,7 +57,7 @@
       <material name="plate_light_grey"/>
     </visual>
 
-    <!-- Visual 3: Motor brackets and rear charging port housing/cover -->
+    <!-- Visual 3: 4x motor brackets and rear charging port housing -->
     <visual name="chassis_accessories_visual">
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
@@ -66,7 +66,7 @@
       <material name="dark_charcoal"/>
     </visual>
 
-    <!-- Visual 4: Drive motors with encoders and internal battery holder -->
+    <!-- Visual 4: 4x drive motors with encoders and internal battery holder -->
     <visual name="chassis_internals_visual">
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
@@ -94,39 +94,48 @@
     </visual>
 
     <!-- ==================== Simplified Non-Overlapping Collision Boxes ==================== -->
-    <!-- All coordinates relative to base_link (Z_base_link = 0.0425 m above Z = 0 ground) -->
+    <!-- All coordinates relative to base_link (Z_base_link = 0.0420 m above Z = 0 ground) -->
 
-    <!-- Collision 1: Upper deck (above 85 mm rear wheel tops Z = 0.085 m):
-         X in [-0.100, +0.280], Y in [-0.135, +0.135], Z_ground in [0.090, 0.170] -->
+    <!-- Collision 1: Upper deck (above all 4 wheel arches, Z_rel in [+0.0475, +0.1275]):
+         X in [-0.190, +0.190], Y in [-0.135, +0.135], Z_ground in [0.0895, 0.1695] -->
     <collision name="chassis_upper_collision">
-      <origin xyz="0.0900 0.0 0.0875" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0.0 0.0 0.0875" rpy="0.0 0.0 0.0"/>
       <geometry>
         <box size="0.3800 0.2700 0.0800"/>
       </geometry>
     </collision>
 
-    <!-- Collision 2: Lower rear core (narrowed between wheel inner faces at Y = +/-0.094 m):
-         X in [-0.100, +0.050], Y in [-0.088, +0.088], Z_ground in [0.022, 0.090] -->
-    <collision name="chassis_lower_rear_collision">
-      <origin xyz="-0.0250 0.0 0.0135" rpy="0.0 0.0 0.0"/>
+    <!-- Collision 2: Lower central core (recessed between wheel wells & 30 mm couplers):
+         X in [-0.140, +0.140], Y in [-0.088, +0.088], Z_ground in [0.0215, 0.0895] -->
+    <collision name="chassis_lower_core_collision">
+      <origin xyz="0.0 0.0 0.0135" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <box size="0.1500 0.1760 0.0680"/>
+        <box size="0.2800 0.1760 0.0680"/>
       </geometry>
     </collision>
 
-    <!-- Collision 3: Lower front body (ahead of rear wheel front edge X = +0.0425 m, above caster):
-         X in [+0.050, +0.280], Y in [-0.135, +0.135], Z_ground in [0.022, 0.090] -->
+    <!-- Collision 3: Lower front bumper section (ahead of front wheel front edge X = +0.1325):
+         X in [+0.140, +0.190], Y in [-0.135, +0.135], Z_ground in [0.0215, 0.0895] -->
     <collision name="chassis_lower_front_collision">
       <origin xyz="0.1650 0.0 0.0135" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <box size="0.2300 0.2700 0.0680"/>
+        <box size="0.0500 0.2700 0.0680"/>
       </geometry>
     </collision>
 
-    <!-- Collision 4: Camera tower base (Tall_Base-1):
-         X in [+0.220, +0.259], Y in [-0.0225, +0.0225], Z_ground in [0.170, 0.242] -->
+    <!-- Collision 4: Lower rear bumper section (behind rear wheel rear edge X = -0.1325):
+         X in [-0.190, -0.140], Y in [-0.135, +0.135], Z_ground in [0.0215, 0.0895] -->
+    <collision name="chassis_lower_rear_collision">
+      <origin xyz="-0.1650 0.0 0.0135" rpy="0.0 0.0 0.0"/>
+      <geometry>
+        <box size="0.0500 0.2700 0.0680"/>
+      </geometry>
+    </collision>
+
+    <!-- Collision 5: Camera tower base (Tall_Base-1):
+         X in [+0.130, +0.169], Y in [-0.0225, +0.0225], Z_ground in [0.1695, 0.2415] -->
     <collision name="camera_tower_collision">
-      <origin xyz="0.2395 0.0 0.1635" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0.1495 0.0 0.1635" rpy="0.0 0.0 0.0"/>
       <geometry>
         <box size="0.0390 0.0450 0.0720"/>
       </geometry>

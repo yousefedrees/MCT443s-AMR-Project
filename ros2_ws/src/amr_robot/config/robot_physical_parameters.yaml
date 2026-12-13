@@ -1,34 +1,36 @@
 # Adopted Physical Parameters for autonomous_robot_description (SI units: m, kg, kg*m^2, kg/m^3, rad)
+# Derived from updated SolidWorks assembly Assem2.SLDASM (4WD skid-steer, 4x 30 mm Coupler.SLDPRT).
 # Preliminary engineering estimates — physical weighing and friction calibration not yet performed.
 
 robot_physical_parameters:
   coordinate_convention: "ROS REP-103 (+X forward, +Y left, +Z upward)"
-  kinematic_reference_frame: "base_link (midpoint of rear drive-wheel axle, Z = 0.0425 m above base_footprint)"
+  drive_architecture: "4WD skid-steer (4 independent continuous drive wheels, no caster)"
+  kinematic_reference_frame: "base_link (center of the 4-wheel rectangle, Z = 0.0420 m above base_footprint)"
 
   geometry:
-    overall_length_m: 0.3854
-    overall_width_m: 0.2780          # <= 0.3000 m maximum allowed width (margin: 0.0220 m)
-    overall_height_m: 0.2420
+    overall_length_m: 0.3850
+    overall_width_m: 0.2950            # <= 0.3000 m maximum allowed width (margin: 0.0050 m)
+    overall_height_m: 0.2415
     chassis_plate_length_m: 0.3800
     chassis_plate_width_m: 0.2700
-    chassis_ground_clearance_m: 0.0220
-    wheel_outer_diameter_m: 0.0850   # Original unscaled CAD wheel including tread
-    wheel_radius_m: 0.0425
+    chassis_ground_clearance_m: 0.0215 # Base plate bottom above Z = 0 at loaded r_eff = 0.0420 m
+    wheel_outer_diameter_cad_unloaded_m: 0.0850 # Unloaded stud tip-to-tip CAD OD (80 mm carcass + 2.5 mm studs)
+    wheel_outer_diameter_effective_m: 0.0840    # Adopted loaded rolling OD (~0.5 mm stud compression under load)
+    wheel_radius_effective_m: 0.0420
     wheel_tread_width_m: 0.0275
-    wheel_full_width_m: 0.0450
-    wheel_separation_m: 0.2400
-    wheelbase_m: 0.1900              # Rear drive axle to spherical caster center
-    caster_height_m: 0.0200
-    caster_ball_radius_m: 0.0079375  # 5/8 in steel ball
-    caster_spacer_thickness_m: 0.0020
-    caster_ground_gap_m: 0.0000      # Flush ground contact with horizontal chassis
-    default_camera_tilt_deg: 30.0    # Manually adjustable (0/15/30/45/60 deg CAD index holes)
+    wheel_tire_width_m: 0.0380
+    wheel_full_width_with_coupler_m: 0.0570
+    coupler_length_m: 0.0300           # Coupler.SLDPRT (6 mm hex + 24 mm shank, bottomed in rim hex pocket)
+    coupler_wall_gap_m: 0.0015         # Clearance from sides-1 outer motor wall (7.5 mm shaft engagement)
+    wheel_separation_m: 0.2570         # Left-to-right wheel center distance (Y = +/-0.1285 m)
+    wheelbase_m: 0.1800                # Front-to-rear axle distance (X = +/-0.0900 m)
+    default_camera_tilt_deg: 30.0      # Manually adjustable (0/15/30/45/60 deg CAD index holes)
 
   sensor_frames_rel_base_footprint:
-    camera_pivot_xyz_m: [0.2465, 0.0000, 0.2190]
-    camera_link_30deg_xyz_m: [0.2664, 0.0004, 0.2043]
-    tof_link_xyz_m: [0.2720, 0.0000, 0.1755]
-    imu_link_xyz_m: [0.0900, 0.0000, 0.1155]
+    camera_pivot_xyz_m: [0.1565, 0.0000, 0.2185]
+    camera_link_30deg_xyz_m: [0.1764, 0.0004, 0.2038]
+    tof_link_xyz_m: [0.1820, 0.0000, 0.17505]
+    imu_link_xyz_m: [0.0000, 0.0000, 0.1150]
 
   materials_density_kg_m3:
     acrylic_pmma_plates: 1190.0
@@ -37,55 +39,60 @@ robot_physical_parameters:
     rubber_tire: 1100.0
     plastic_wheel_rim: 1050.0
     brass_couplers_assumed: 8500.0
-    steel_caster_and_fasteners_assumed: 7850.0
+    steel_fasteners_assumed: 7850.0
 
   adopted_component_masses_kg:
     acrylic_base_plate: 0.296
     acrylic_middle_plate: 0.429
     acrylic_top_plate: 0.603
     printed_side_panels_combined: 0.750
-    printed_holders_and_spacer_combined: 0.080
-    left_wheel_with_coupler: 0.085
-    right_wheel_with_coupler: 0.085
-    left_dc_motor_with_encoder: 0.100
-    right_dc_motor_with_encoder: 0.100
-    spherical_caster: 0.040
+    printed_holders_combined: 0.104    # 4x motor holders + charger holder + Tall_Base + ToF holder + locking tab
+    printed_battery_holder: 0.016
+    front_left_wheel_with_coupler: 0.095   # 0.071 wheel + 0.024 long 30 mm brass coupler
+    front_right_wheel_with_coupler: 0.095
+    rear_left_wheel_with_coupler: 0.095
+    rear_right_wheel_with_coupler: 0.095
+    dc_motors_with_encoders_4x: 0.400      # 4 x 0.100 kg
     battery: 0.300
     raspberry_pi_with_cooling: 0.075
     camera: 0.015
     tof_sensor: 0.005
     imu: 0.005
-    motor_driver_converter_and_wiring: 0.120
-    screws_nuts_and_fasteners: 0.030
-    nominal_total_mass_kg: 3.118
+    motor_drivers_converter_and_wiring: 0.140
+    screws_nuts_and_fasteners: 0.035
+    nominal_total_mass_kg: 3.553
 
   link_inertials:
     chassis_link:
-      mass_kg: 2.878884
-      com_local_m: [0.081072, -0.000096, 0.052857]
+      mass_kg: 3.143032
+      com_local_m: [-0.000415, -0.000065, 0.048939]
       inertia_kg_m2:
-        ixx: 0.02450511
-        ixy: -0.00005515
-        ixz: -0.00138438
-        iyy: 0.04091130
-        iyz: -0.00000667
-        izz: 0.04939182
-    left_wheel_link:
-      mass_kg: 0.085000
-      com_local_m: [0.0, 0.000231, 0.0]
-      inertia_kg_m2: {ixx: 0.00005340, ixy: 0.0, ixz: 0.0, iyy: 0.00008993, iyz: 0.0, izz: 0.00005341}
-    right_wheel_link:
-      mass_kg: 0.085000
-      com_local_m: [0.0, -0.000231, 0.0]
-      inertia_kg_m2: {ixx: 0.00005340, ixy: 0.0, ixz: 0.0, iyy: 0.00008993, iyz: 0.0, izz: 0.00005340}
-    caster_link:
-      mass_kg: 0.040000
-      com_local_m: [0.0, 0.0, 0.003797]
-      inertia_kg_m2: {ixx: 0.00000346, ixy: 0.0, ixz: 0.0, iyy: 0.00000294, iyz: 0.0, izz: 0.00000389}
+        ixx: 0.02613991
+        ixy: -0.00000725
+        ixz: -0.00025411
+        iyy: 0.04363049
+        iyz: -0.00000296
+        izz: 0.05242553
+    front_left_wheel_link:
+      mass_kg: 0.095000
+      com_local_m: [0.0, -0.005281, 0.0]
+      inertia_kg_m2: {ixx: 0.00005652, ixy: 0.0, ixz: 0.0, iyy: 0.00007679, iyz: 0.0, izz: 0.00005652}
+    front_right_wheel_link:
+      mass_kg: 0.095000
+      com_local_m: [0.0, 0.005281, 0.0]
+      inertia_kg_m2: {ixx: 0.00005652, ixy: 0.0, ixz: 0.0, iyy: 0.00007679, iyz: 0.0, izz: 0.00005652}
+    rear_left_wheel_link:
+      mass_kg: 0.095000
+      com_local_m: [0.0, -0.005281, 0.0]
+      inertia_kg_m2: {ixx: 0.00005652, ixy: 0.0, ixz: 0.0, iyy: 0.00007679, iyz: 0.0, izz: 0.00005652}
+    rear_right_wheel_link:
+      mass_kg: 0.095000
+      com_local_m: [0.0, 0.005281, 0.0]
+      inertia_kg_m2: {ixx: 0.00005652, ixy: 0.0, ixz: 0.0, iyy: 0.00007679, iyz: 0.0, izz: 0.00005652}
     camera_tilt_link:
-      mass_kg: 0.019116
-      com_local_m: [0.011691, 0.000022, -0.002170]
-      inertia_kg_m2: {ixx: 0.00000190, ixy: 0.00000004, ixz: 0.00000014, iyy: 0.00000205, iyz: 0.00000002, izz: 0.00000278}
+      mass_kg: 0.019968
+      com_local_m: [0.011172, -0.000038, -0.002077]
+      inertia_kg_m2: {ixx: 0.00000213, ixy: -0.00000025, ixz: 0.00000016, iyy: 0.00000228, iyz: 0.00000002, izz: 0.00000312}
     tof_link:
       mass_kg: 0.005000
       com_local_m: [0.0, 0.0, 0.0]
@@ -98,10 +105,8 @@ robot_physical_parameters:
   friction_and_contact_preliminary:
     drive_wheel_sliding_mu1: 0.8
     drive_wheel_sliding_mu2: 0.8
-    caster_effective_contact_mu1: 0.01
-    caster_effective_contact_mu2: 0.01
     contact_stiffness_kp: 1000000.0
     contact_damping_kd: 100.0
     contact_min_depth_m: 0.001
     contact_max_vel_m_s: 0.1
-    note: "Uncalibrated preliminary sliding-friction values; distinct from physical rolling resistance."
+    note: "Uncalibrated preliminary sliding-friction values for 4WD skid-steer; tune mu2 on target floor."

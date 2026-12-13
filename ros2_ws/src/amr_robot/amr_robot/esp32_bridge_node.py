@@ -229,8 +229,8 @@ class Esp32BridgeNode(Node):
         self.declare_parameter('max_linear_mps', 1.20)
         self.declare_parameter('max_angular_radps', 4.00)
 
-        self.declare_parameter('wheel_radius_m', 0.0425)
-        self.declare_parameter('wheel_separation_m', 0.2400)
+        self.declare_parameter('wheel_radius_m', 0.0420)
+        self.declare_parameter('wheel_separation_m', 0.2570)
         self.declare_parameter('ticks_per_rev', 1500.0)
 
         self.declare_parameter('apply_imu_calib', True)

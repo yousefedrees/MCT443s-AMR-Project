@@ -5,9 +5,9 @@
 status: "PENDING_PHYSICAL_HARDWARE"
 
 encoder_calibration:
-  # Nominal CAD values (from urdf/properties.xacro)
-  nominal_wheel_radius_m: 0.0425
-  nominal_wheel_separation_m: 0.2400
+  # Nominal CAD values (from urdf/properties.xacro — 4WD 84 mm loaded OD, 30 mm couplers)
+  nominal_wheel_radius_m: 0.0420
+  nominal_wheel_separation_m: 0.2570
 
   # Physical measurements (PENDING hardware assembly)
   ticks_per_rev_left: null          # Quadrature x4 PCNT ticks per full wheel revolution

@@ -1,5 +1,5 @@
 # Safe Mode controller parameters (Task 1 — guaranteed 0 tape touches)
-# Tuned for 0.40 m lane width vs. 0.278 m robot width (+/-0.061 m tape-center / +/-0.051 m inner-edge margin).
+# Tuned for 0.40 m lane width vs. 0.295 m robot width (+/-0.0525 m tape-center / +/-0.0425 m inner-edge margin).
 control_node:
   ros__parameters:
     mode: "safe"

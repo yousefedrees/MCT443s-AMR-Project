@@ -1,7 +1,8 @@
 <?xml version="1.0"?>
 <robot name="mct443s_amr" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <!--
-    Top-level pure ROS 2 URDF/Xacro robot description for the MCT443s AMR (85 mm drive wheels).
+    Top-level pure ROS 2 URDF/Xacro robot description for the MCT443s AMR (4WD skid-steer).
+    Source CAD: Assem2.SLDASM (4x 85 mm CAD wheels w/ 84.0 mm loaded effective OD, 4x 30 mm Coupler.SLDPRT).
     Zero Gazebo tags here — see amr_sim/urdf/amr_gz.urdf.xacro for Gazebo Harmonic physics & plugins.
 
     Usage:
@@ -12,6 +13,5 @@
   <xacro:include filename="$(find amr_robot)/urdf/properties.xacro"/>
   <xacro:include filename="$(find amr_robot)/urdf/chassis.xacro"/>
   <xacro:include filename="$(find amr_robot)/urdf/wheels.xacro"/>
-  <xacro:include filename="$(find amr_robot)/urdf/caster.xacro"/>
   <xacro:include filename="$(find amr_robot)/urdf/sensors.xacro"/>
 </robot>

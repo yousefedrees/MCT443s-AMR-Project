@@ -2,7 +2,7 @@
 # Designed for rapid 30-second competition-day tuning without rebuilding code.
 #
 # Coordinate & Sign Convention (Robot-Centric ROS REP-103):
-#   +X forward, +Y left, +Z up (base_footprint on ground below rear drive axle)
+#   +X forward, +Y left, +Z up (base_footprint on ground below 4-wheel rectangle center)
 #   e_y   > 0 : active lane center is to the LEFT of the robot  (+angular.z turns left)
 #   e_psi > 0 : active lane direction points LEFT of robot      (+angular.z turns left)
 
@@ -14,14 +14,14 @@ lane_node:
     # falling back to camera_calib_file or the default_hfov_rad pinhole model.
     camera_calib_file: ""        # Empty = auto-resolve package config/camera_calib.yaml
     default_hfov_rad: 1.8326     # ~105 deg horizontal FOV (130 deg diagonal @ 4:3)
-    camera_x_m: 0.2664           # Camera optical aperture X in base_footprint [m]
+    camera_x_m: 0.1764           # Camera optical aperture X in base_footprint [m]
     camera_y_m: 0.0004           # Camera optical aperture Y in base_footprint [m]
-    camera_z_m: 0.2043           # Camera optical aperture height above ground [m]
+    camera_z_m: 0.2038           # Camera optical aperture height above ground [m]
     camera_tilt_deg: 30.0        # Downward camera pitch angle [deg]
 
     # --- Bird's-Eye View (BEV) Ground-Plane ROI ---
-    bev_x_min_m: 0.36            # Near ground cutoff ahead of base_footprint [m]
-    bev_x_max_m: 1.56            # Far ground cutoff ahead of base_footprint [m]
+    bev_x_min_m: 0.27            # Near ground cutoff ahead of base_footprint [m]
+    bev_x_max_m: 1.47            # Far ground cutoff ahead of base_footprint [m]
     bev_y_half_m: 0.80           # Half-width of BEV corridor (+/-0.80 m = 1.60 m)
     bev_resolution_m_per_px: 0.005  # 5 mm/px -> 320 x 240 BEV grid
 

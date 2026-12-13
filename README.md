@@ -2,7 +2,7 @@
 
 > **Course:** MCT443s Design of Autonomous Systems
 > **Team Size:** 8 Students (4 Subteams · 3 ROS 2 + 5 Specialists)
-> **Platform:** Differential Drive (~24 cm H, 27.8 cm W ≤ 30 cm) · Raspberry Pi 4 (8GB) + ESP32 + Hiwonder 4-Ch SA8870C I2C Motor Driver (`0x34`)
+> **Platform:** 4WD Skid-Steer (~24.2 cm H, 29.5 cm W ≤ 30 cm) · Raspberry Pi 4 (8GB) + ESP32 + Hiwonder 4-Ch SA8870C I2C Motor Driver (`0x34`)
 > **Sensors:** OV5647 5MP 130° CSI Camera · VL53L0X / VL53L1X 1D ToF LiDAR (`0x29`) · MPU6050 6-DOF IMU (`0x68`) · Wheel Encoders (`1500 PPR`)
 > **Software Stack:** Ubuntu 24.04 · ROS 2 Jazzy Jalisco · Gazebo Sim 8.15 (Harmonic) · MATLAB/Simulink (Bonus)
 > **Visibility Policy (Section 9.2):** Keep this repository **Private** until the Week 15 submission deadline, then switch to **Public** at submission.
