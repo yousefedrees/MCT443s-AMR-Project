@@ -35,9 +35,9 @@ Arduino IDE sketch for the ESP32 DevKit acting as the real-time hardware bridge 
 ## First Bench Test (Safety!)
 1. **Lift all 4 drive wheels off the ground** before connecting the battery!
 2. Connect the ESP32 to the Raspberry Pi 4 via USB (appears as `/dev/ttyUSB0` or `/dev/ttyACM0`).
-3. Run the bridge alone:
+3. **Recommended (GUI from Laptop):** Launch `./launch_hw_gui.sh` → Tab 1 (`Bench Test + Teleop`) and follow [docs/HW_GUI_CALIBRATION_GUIDE.md](../docs/HW_GUI_CALIBRATION_GUIDE.md) to verify 50 Hz sensor streams, polarity, armed hold-to-move teleop, and Spacebar E-STOP.
+4. **CLI Alternative:** Run the bridge directly:
    ```bash
    ros2 run amr_robot esp32_bridge_node --ros-args -p serial_port:=/dev/ttyUSB0 -p apply_imu_calib:=false
    ```
-4. Verify live topics (`ros2 topic hz /wheel/odom_raw /imu/data_raw /tof/range_raw`).
-5. Send a slow forward command (`+0.15 m/s`) and verify **all 4 wheels spin forward** and `odom.twist.twist.linear.x` is **positive** (flip individual `FL/RL/FR/RR_MOTOR_SIGN` or `*_ENC_SIGN` in `config.h` if any wheel is reversed).
+   Then verify live topics (`ros2 topic hz /wheel/odom_raw /imu/data_raw /tof/range_raw`) and send a slow forward command (`+0.15 m/s`) confirming **all 4 wheels spin forward** and `odom.twist.twist.linear.x` is **positive** (flip individual `FL/RL/FR/RR_MOTOR_SIGN` or `*_ENC_SIGN` in `config.h` if any wheel is reversed).

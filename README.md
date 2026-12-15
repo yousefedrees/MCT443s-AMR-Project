@@ -18,7 +18,7 @@ MCT443s-AMR-Project/
 │       ├── amr_interfaces/     # [ament_cmake · Laptop + Pi 4] LaneState.msg, ObstacleState.msg
 │       ├── amr_robot/          # [ament_python · Laptop + Pi 4] Core ROS 2 nodes, pure URDF, configs, launch, unit tests
 │       │   ├── amr_robot/      #   lane_node.py, obstacle_node.py, control_node.py, env_viz_node.py,
-│       │   │                   #   esp32_bridge_node.py, imu_gyro_calib.py, tof_calib_node.py, encoder_filter_node.py
+│       │   │                   #   esp32_bridge_node.py, imu_gyro_calib.py, tof_calib_node.py, encoder_filter_node.py, hw_gui.py
 │       │   ├── urdf/           #   amr.urdf.xacro (pure ROS 2 4WD skid-steer CAD model, no Gazebo plugins)
 │       │   ├── config/         #   lane_vision.yaml, safe_mode.yaml, fast_mode.yaml, ekf.yaml,
 │       │   │                   #   camera_calib.yaml, imu_calib.yaml, tof_calib.yaml, encoder_calib.yaml, robot_physical_parameters.yaml
@@ -30,14 +30,20 @@ MCT443s-AMR-Project/
 │           ├── config/         #   gz_bridge.yaml
 │           ├── rviz/           #   sim_demo.rviz (live 3D environment markers, EKF vs raw path, BEV camera overlay)
 │           ├── launch/         #   sim.launch.py (Gazebo + ros_gz_bridge + core + optional RViz2), gazebo_empty.launch.py
+│           ├── amr_sim/        #   sim_gui.py (PyQt5 Simulation Mission Control & Viva Demo Studio)
 │           └── test/           #   pytest asset & topic-contract regression tests
 ├── esp32_firmware/             # Arduino IDE 4WD ESP32 firmware (Hiwonder 0x34, MPU6050 0x68, VL53L0X/L1X 0x29, 230400-baud Serial)
 ├── matlab_simulink/            # Optional MATLAB/Simulink bonus (Section 5.7)
 ├── hardware/                   # 4WD mechanical spec, mounts, power/E-Stop, and 4-sensor calibration checklist
-├── docs/                       # Mathematical modeling, architecture, URDF validation, and 3-run simulation benchmarks & plots
+├── docs/                       # Run manual, hardware calibration guide, Arabic viva PDF, math model, URDF & simulation plots
+│   ├── RUN_MANUAL.md
+│   ├── HW_GUI_CALIBRATION_GUIDE.md
+│   ├── MCT443s_AMR_Complete_Guide_Arabic.pdf
 │   ├── MATHEMATICAL_MODELING_AND_ARCHITECTURE.md
 │   ├── simulation/             #   SIMULATION_RESULTS_AND_ANALYSIS.md, benchmark_summary.csv, figures/*.png
 │   └── urdf/                   #   VALIDATION_REPORT.md + CAD orthographic/isometric views
+├── launch_sim_gui.sh           # One-click Simulation Mission Control GUI (Laptop)
+├── launch_hw_gui.sh            # One-click Remote Hardware Calibration & Control Studio GUI (Laptop -> Headless Pi 4)
 ├── .gitignore
 └── README.md
 ```
@@ -49,7 +55,7 @@ MCT443s-AMR-Project/
 | Profile | Best Task 1 (10 m) | Best Task 2 (10 m + 2 Obs) | Combined Best | Outer Tape Touches | Min Obstacle Clearance |
 |---|---:|---:|---:|---:|---:|
 | **Safe Mode** (`0.35 / 0.25 m/s`) | `28.86 s` | `33.58 s` | `62.44 s` | `0` | `12.7 cm` |
-| **GA25-370 Fast Mode** (`0.95 / 0.60 m/s`, Best of 3) | **`10.92 s`** | **`13.14 s`** | **`24.06 s`** | **`0`** | **`6.5 cm`** |
+| **Fast Mode** (`0.95 / 0.60 m/s`, Best of 3) | **`10.92 s`** | **`13.14 s`** | **`24.06 s`** | **`0`** | **`6.5 cm`** |
 
 See [Simulation Results, Plots & 3-Run Benchmarks](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) and [Mathematical Modeling & Architecture](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md).
 
@@ -108,18 +114,28 @@ source install/setup.bash
 colcon test && colcon test-result --all
 ```
 
-### 2. Simulation & Live RViz2 Demo (Laptop)
+### 2. Simulation Mission Control GUI & Live RViz2 Demo (Laptop)
 ```bash
+# Option A — One-click Mission Control GUI (presets, live BEV camera, 2D EKF vs raw map, FSM & scorecard)
+./launch_sim_gui.sh
+# (or: source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash && ros2 run amr_sim sim_gui)
+
+# Option B — Direct CLI launch (mode:=safe or mode:=fast; add rviz:=true for RViz2 demo)
 source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash
-# Task 1 or Task 2 (mode:=safe or optimized mode:=fast); add rviz:=true for live environment representation demo
 ros2 launch amr_sim sim.launch.py task:=1 mode:=fast rviz:=true
 ros2 launch amr_sim sim.launch.py task:=2 mode:=fast rviz:=true
 # Disturbance recovery test (off-center & angled spawn) or headless benchmarking (headless:=true):
 ros2 launch amr_sim sim.launch.py task:=1 mode:=safe spawn_y:=0.03 spawn_yaw:=-0.087 rviz:=true
 ```
 
-### 3. Hardware Bringup (Raspberry Pi 4 + ESP32)
+### 3. Hardware Bringup & Calibration (Headless Raspberry Pi 4 + ESP32)
 ```bash
+# Option A — Remote Hardware Calibration & Control Studio GUI on your Laptop (over Wi-Fi to headless Pi 4)
+# (Persistent Spacebar E-STOP, gated teleop, 4-sensor calibration wizards, BEV lighting tuner, YAML SCP sync & real.launch.py)
+./launch_hw_gui.sh
+# (or: source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash && ros2 run amr_robot hw_gui)
+
+# Option B — Direct SSH CLI on Raspberry Pi 4
 touch ~/MCT443s-AMR-Project/ros2_ws/src/amr_sim/COLCON_IGNORE
 cd ~/MCT443s-AMR-Project/ros2_ws && colcon build --symlink-install
 source install/setup.bash
@@ -130,5 +146,5 @@ ros2 launch amr_robot real.launch.py mode:=safe enable_lane_switch:=true obstacl
 ```
 - **ESP32 Firmware:** Flash `esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino` via Arduino IDE (see [esp32_firmware/README.md](esp32_firmware/README.md)).
 - **Hardware Calibration Checklist (Camera, IMU, ToF, Encoders):** See [hardware/README.md](hardware/README.md).
-- **Documentation & Validation:** [docs/README.md](docs/README.md) · [MATHEMATICAL_MODELING_AND_ARCHITECTURE.md](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md) · [SIMULATION_RESULTS_AND_ANALYSIS.md](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) · [VALIDATION_REPORT.md](docs/urdf/VALIDATION_REPORT.md)
+- **Documentation & Validation:** [Complete Run Manual](docs/RUN_MANUAL.md) · [Hardware GUI Calibration Guide](docs/HW_GUI_CALIBRATION_GUIDE.md) · [Arabic Viva Guide (PDF)](docs/MCT443s_AMR_Complete_Guide_Arabic.pdf) · [MATHEMATICAL_MODELING_AND_ARCHITECTURE.md](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md) · [SIMULATION_RESULTS_AND_ANALYSIS.md](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) · [VALIDATION_REPORT.md](docs/urdf/VALIDATION_REPORT.md)
 - **MATLAB/Simulink Bonus:** See [matlab_simulink/README.md](matlab_simulink/README.md).

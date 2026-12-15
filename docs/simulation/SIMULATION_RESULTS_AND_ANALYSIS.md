@@ -8,7 +8,7 @@
 
 ## 1. Competition Benchmark Summary (Section 7.3 — Best of 3 Runs)
 
-Following Section 7.3 (*3 runs per task; ranked by combined best completion time with zero tape-touch penalties*), three consecutive trials were executed for both **Task 1** and **Task 2** in **GA25-370 Fast Mode (`0.95 / 0.60 m/s`)**, alongside **Safe Mode (`0.35 / 0.25 m/s`)** reference runs.
+Following Section 7.3 (*3 runs per task; ranked by combined best completion time with zero tape-touch penalties*), three consecutive trials were executed for both **Task 1** and **Task 2** in **Fast Mode (`0.95 / 0.60 m/s`)**, alongside **Safe Mode (`0.35 / 0.25 m/s`)** reference runs — all using the same 4× GA25-370 motor physics in Gazebo.
 
 | Run ID | Task | Mode | Status | Completion Time [s] | Final GT `x` [m] | Outer Tape Touches | Wheel `y` Bounds [m] | Lane-Switch Overshoot (Sw 1 / Sw 2) | Min Obstacle Clearance (Obs 1 / Obs 2) | Lateral RMSE (`LANE_FOLLOW`) | EKF Pos RMSE | Raw Odom Pos RMSE |
 |---|---:|---|---|---:|---:|---:|---|---|---|---|---:|---:|
@@ -21,9 +21,9 @@ Following Section 7.3 (*3 runs per task; ranked by combined best completion time
 | `task1_safe_ref` | 1 | Safe (`0.35 m/s`) | `FINISHED` | `28.860` | `10.032` | **0** | `[-0.148, +0.148]` | N/A | N/A | `0.60 mm` | `6.4 mm` | `2.8 mm` |
 | `task2_safe_ref` | 2 | Safe (`0.35 / 0.25`) | `FINISHED` | `33.579` | `10.033` | **0** | `[-0.168, +0.568]` | **`+6.9 mm` / `+1.5 mm`** | **`13.4 cm` / `12.7 cm`** | `1.58 mm` | `14.8 mm` | `82.2 mm` |
 
-### Key Competition Score Summary (Safe Mode vs. GA25-370 Fast Mode)
+### Key Competition Score Summary (Safe Mode vs. Fast Mode)
 
-| Metric | Safe Mode (`0.35 / 0.25 m/s`) | GA25-370 Fast Mode (`0.95 / 0.60 m/s`, Best of 3) | Improvement vs. Safe Mode |
+| Metric | Safe Mode (`0.35 / 0.25 m/s`) | Fast Mode (`0.95 / 0.60 m/s`, Best of 3) | Improvement vs. Safe Mode |
 |---|---:|---:|---:|
 | **Task 1 Best Time** | `28.86 s` | **`10.92 s`** | **−62.2% (2.64× faster)** |
 | **Task 2 Best Time** | `33.58 s` | **`13.14 s`** | **−60.9% (2.56× faster)** |

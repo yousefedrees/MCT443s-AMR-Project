@@ -34,6 +34,7 @@ setup(
             'imu_gyro_calib = amr_robot.imu_gyro_calib:main',
             'tof_calib_node = amr_robot.tof_calib_node:main',
             'encoder_filter_node = amr_robot.encoder_filter_node:main',
+            'hw_gui = amr_robot.hw_gui:main',
         ],
     },
 )

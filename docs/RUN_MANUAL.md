@@ -1,0 +1,295 @@
+# MCT443s AMR — Complete Run & Operations Manual
+
+> **Target Stack:** Ubuntu 24.04 LTS · ROS 2 Jazzy Jalisco · Gazebo Harmonic (`gz-sim 8`) · PyQt5  
+> **Robot:** 4WD Skid-Steer AMR (`4× GA25-370 12V 250 RPM`, `29.5 cm` wide, `3.553 kg`)
+
+---
+
+## Table of Contents
+1. [First-Time Setup, Build & Unit Tests](#1-first-time-setup-build--unit-tests)
+2. [Quickest Way: Simulation Mission Control GUI](#2-quickest-way-simulation-mission-control-gui)
+3. [Running Simulation from CLI (`sim.launch.py`)](#3-running-simulation-from-cli-simlaunchpy)
+4. [URDF Inspection & Empty World Launch](#4-urdf-inspection--empty-world-launch)
+5. [Live Monitoring, Viva Demo & Debugging Commands](#5-live-monitoring-viva-demo--debugging-commands)
+6. [Hardware Bringup & 4-Sensor Calibration (Raspberry Pi 4 + ESP32)](#6-hardware-bringup--4-sensor-calibration-raspberry-pi-4--esp32)
+7. [Troubleshooting Quick Reference](#7-troubleshooting-quick-reference)
+
+---
+
+## 1. First-Time Setup, Build & Unit Tests
+
+### 1.1 Shell Convenience Alias (Recommended)
+Keep only `/opt/ros/jazzy/setup.bash` in `~/.bashrc`, and add an alias for the project workspace:
+```bash
+echo "alias ws_amr='source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash'" >> ~/.bashrc
+source ~/.bashrc
+```
+
+### 1.2 Build Workspace (Laptop — All 3 Packages)
+Always build in a **clean terminal** (without sourcing another ROS 2 workspace):
+```bash
+cd ~/MCT443s-AMR-Project/ros2_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install
+source install/setup.bash
+```
+*(Because `--symlink-install` is used, edits to Python nodes, launch files, and YAML configs take effect immediately without rebuilding. Rebuild only when adding new files, new entry points, or editing `.msg` files.)*
+
+### 1.3 Run Automated Unit & Regression Tests (`8/8` Tests)
+```bash
+cd ~/MCT443s-AMR-Project/ros2_ws
+source install/setup.bash
+colcon test && colcon test-result --all
+```
+
+---
+
+## 2. Quickest Way: Simulation Mission Control GUI
+
+The built-in **PyQt5 Mission Control Studio** lets you switch tasks, speed profiles, spawn offsets, RViz2, headless mode, live BEV camera feed, 2D EKF vs. raw odometry map, disturbance injection, live OpenCV tuning, and a Section 7.3 run scorecard with one click:
+
+```bash
+cd ~/MCT443s-AMR-Project
+./launch_sim_gui.sh
+```
+Or from any sourced terminal:
+```bash
+ws_amr
+ros2 run amr_sim sim_gui
+```
+
+**Built-in One-Click GUI Actions:**
+- **Presets:** `T1 · Safe (0.35 m/s)`, `T1 · Fast (0.95 m/s)`, `T2 · Safe (0.35 m/s)`, `T2 · Fast (0.95 m/s)`, `Viva Demo (T2+RViz)`, `Disturb (+3cm, -5°)`.
+- **Lifecycle:** `▶ Launch Sim` · `■ Stop` (clean `SIGINT` teardown) · `↻ Clean Restart Run`.
+- **Viva Tools:** `⚡ Inject Disturbance (+3.5 cm, -6°)` mid-run · `🕸 Open rqt_graph` · `👁 Open RViz2` · `🧪 Run colcon test` · `📄 Arabic Viva Guide (PDF)`.
+- **Live Vision Tuner:** Adjust `max_tape_gray` and `adaptive_c` on `/lane_node` while running.
+
+---
+
+## 3. Running Simulation from CLI (`sim.launch.py`)
+
+### 3.1 All `sim.launch.py` Arguments & Defaults
+
+| Argument | Default | Allowed Values | Description |
+|---|---:|---|---|
+| `task` | `1` | `1`, `2`, `empty` | `1` = 10 m single lane; `2` = 10 m two-lane + obstacles @ 4 m R & 8 m L; `empty` = flat arena |
+| `mode` | `safe` | `safe`, `fast` | `safe` (`0.35 / 0.25 m/s`) or `fast` (`0.95 / 0.60 m/s`) |
+| `enable_ekf` | `true` | `true`, `false` | `true` = `ekf_filter_node` owns `odom -> base_footprint` TF; `false` = Gazebo bridges raw `/tf` |
+| `enable_viz` | `true` | `true`, `false` | Launches `env_viz_node` (`/viz/environment_markers`, `/viz/ekf_path`, `/viz/raw_odom_path`) |
+| `rviz` | `false` | `true`, `false` | Opens RViz2 preloaded with `amr_sim/rviz/sim_demo.rviz` |
+| `headless` | `false` | `true`, `false` | Runs Gazebo server headless (`-s`, no GUI) for faster batch trials |
+| `camera_tilt_deg` | `30.0` | `0.0`, `15.0`, `30.0`, `45.0`, `60.0` | Downward camera pitch in URDF (must match `lane_vision.yaml`) |
+| `spawn_x` | `0.0` | float `[m]` | Initial robot X position |
+| `spawn_y` | `0.0` | float `[m]` | Initial robot Y lateral offset (`+` left, `-` right) |
+| `spawn_z` | `0.005` | float `[m]` | Initial spawn height above ground |
+| `spawn_yaw` | `0.0` | float `[rad]` | Initial robot heading (`+` CCW / left; e.g., `-0.087` = `-5°`) |
+
+### 3.2 Ready-to-Run CLI Recipes
+
+```bash
+ws_amr
+
+# Task 1 — Safe Mode (0.35 m/s, ~28.86 s)
+ros2 launch amr_sim sim.launch.py task:=1 mode:=safe
+
+# Task 1 — Fast Mode (0.95 m/s, ~10.92 s)
+ros2 launch amr_sim sim.launch.py task:=1 mode:=fast
+
+# Task 2 — Safe Mode (Obstacles @ 4m R & 8m L, ~33.58 s)
+ros2 launch amr_sim sim.launch.py task:=2 mode:=safe
+
+# Task 2 — Fast Mode (0.95 / 0.60 m/s, ~13.14 s, 0 tape touches, <= 6 mm overshoot)
+ros2 launch amr_sim sim.launch.py task:=2 mode:=fast
+
+# Full Viva Demo (Gazebo + RViz2 with live BEV overlay, 3D lane/obstacle markers, EKF vs raw path)
+ros2 launch amr_sim sim.launch.py task:=2 mode:=fast rviz:=true
+
+# Disturbance-Recovery Test (spawn +3 cm left & -5 deg heading)
+ros2 launch amr_sim sim.launch.py task:=1 mode:=safe spawn_y:=0.03 spawn_yaw:=-0.087 rviz:=true
+
+# Headless Fast Run (no Gazebo GUI — fastest execution)
+ros2 launch amr_sim sim.launch.py task:=2 mode:=fast headless:=true
+```
+
+---
+
+## 4. URDF Inspection & Empty World Launch
+
+### 4.1 Static URDF Viewer in RViz2 (with Wheel Joint Sliders)
+```bash
+ws_amr
+ros2 launch amr_robot display.launch.py camera_tilt_deg:=30.0 gui:=true
+```
+Arguments: `camera_tilt_deg` (default `30.0`), `gui` (`true` = `joint_state_publisher_gui` sliders, `false` = headless publisher).
+
+### 4.2 Empty Gazebo World (Manual Teleop / Physics Test)
+```bash
+ws_amr
+ros2 launch amr_sim gazebo_empty.launch.py camera_tilt_deg:=30.0 enable_gz_tf:=true
+```
+Drive manually in a second terminal:
+```bash
+ws_amr
+ros2 topic pub /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.3}, angular: {z: 0.0}}" -r 20
+```
+
+### 4.3 Validate Xacro / URDF / SDF Conversion
+```bash
+ws_amr
+xacro $(ros2 pkg prefix amr_sim)/share/amr_sim/urdf/amr_gz.urdf.xacro > /tmp/amr_gz.urdf
+check_urdf /tmp/amr_gz.urdf
+gz sdf -p /tmp/amr_gz.urdf > /dev/null && echo "SDF VALID"
+```
+
+---
+
+## 5. Live Monitoring, Viva Demo & Debugging Commands
+
+Run any of these in a **second terminal** (`ws_amr`) while `sim.launch.py` is running:
+
+### 5.1 Demonstrate ROS 2 Architecture & Communication (Section 5.6)
+```bash
+ws_amr
+rqt_graph                                                  # Visual node & topic graph
+ros2 node list                                             # List all active nodes
+ros2 topic list -t                                         # List topics with message types
+ros2 topic hz /perception/lane_state /perception/obstacle_state /odometry/filtered /cmd_vel
+ros2 topic info /tf -v                                     # Confirm ekf_filter_node owns odom->base_footprint
+ros2 topic info /cmd_vel -v                                # Confirm single publisher (control_node)
+```
+
+### 5.2 Inspect Live Perception, Control FSM & Odometry
+```bash
+ws_amr
+ros2 topic echo /control/state                             # Live 9-state FSM transitions
+ros2 topic echo /task/active_lane                          # +1 Right / -1 Left
+ros2 topic echo /perception/lane_state                     # e_y [m], e_psi [rad], confidence
+ros2 topic echo /perception/obstacle_state                 # detected, dist_m, raw_m
+ros2 run rqt_image_view rqt_image_view /perception/debug_image  # Live Raw + BEV video window
+```
+
+### 5.3 Inject a Mid-Run Disturbance in Gazebo (Live Recovery Demo)
+```bash
+# Perturb robot in Task 1 to x=2.0 m, y=+3.5 cm, yaw=-6 deg
+gz service -s /world/task1_lane_world/set_pose \
+  --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean --timeout 2000 \
+  --req 'name: "mct443s_amr", position: {x: 2.0, y: 0.035, z: 0.005}, orientation: {x: 0.0, y: 0.0, z: -0.05234, w: 0.99863}'
+```
+
+### 5.4 Live OpenCV Threshold Tuning (No Rebuild or Restart!)
+```bash
+ws_amr
+ros2 param set /lane_node max_tape_gray 110
+ros2 param set /lane_node adaptive_c 15.0
+ros2 param set /lane_node max_tape_chroma 40
+```
+
+### 5.5 Record a `ros2 bag` for Post-Run Analysis / Report Plots
+```bash
+ws_amr
+ros2 bag record -o ~/amr_task2_bag \
+  /clock /control/state /task/active_lane /perception/lane_state \
+  /perception/obstacle_state /odometry/filtered /wheel/odom_raw /imu/data_raw /tof/range /cmd_vel
+```
+
+---
+
+## 6. Hardware Bringup & 4-Sensor Calibration (Raspberry Pi 4 + ESP32)
+
+### 6.0 Quickest Way: Remote Hardware Calibration & Control Studio GUI (Laptop → Headless Pi 4)
+Run the dedicated hardware GUI on your **laptop** over Wi-Fi to control, calibrate, tune lighting, and launch autonomous runs on a headless Raspberry Pi 4 (or directly via Local USB):
+
+```bash
+# One-time Wi-Fi & passwordless SSH setup (run once on Laptop):
+ssh-copy-id pi@raspberrypi.local          # Replace with your Pi username@IP if different
+# Make sure BOTH Laptop and Pi 4 share the same ROS_DOMAIN_ID in ~/.bashrc:
+#   export ROS_DOMAIN_ID=42
+
+# Launch Hardware Studio on your Laptop:
+cd ~/MCT443s-AMR-Project
+./launch_hw_gui.sh
+# (or: ws_amr && ros2 run amr_robot hw_gui)
+```
+
+**Built-in Hardware Safety & Workflow:**
+- **Global Red E-STOP (`SPACE` key):** Latches `/estop = true` immediately to hard-brake all 4 motors.
+- **Zero `/cmd_vel` Conflict:** Bench Teleop creates its `/cmd_vel` publisher only while explicitly armed and destroys it automatically when disarmed or before launching `real.launch.py`.
+- **4 Tabs:** `1. Bench Test + Teleop` · `2. 4-Sensor Calibration` (IMU, 4WD Encoders, ToF + `scp` YAML sync to Pi) · `3. Hall Lighting + BEV` (live compressed Wi-Fi stream + instant `ros2 param set` + save/sync) · `4. Real Track Run` (`real.launch.py` + live FSM + 3-run scorecard).
+- **Step-by-Step Calibration Walkthrough:** See [HW_GUI_CALIBRATION_GUIDE.md](HW_GUI_CALIBRATION_GUIDE.md).
+
+### 6.1 Build on Raspberry Pi 4 (Skip Gazebo `amr_sim`)
+```bash
+touch ~/MCT443s-AMR-Project/ros2_ws/src/amr_sim/COLCON_IGNORE
+cd ~/MCT443s-AMR-Project/ros2_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install
+source install/setup.bash
+```
+
+### 6.2 `real.launch.py` Arguments & Launch Commands
+
+| Argument | Default | Description |
+|---|---:|---|
+| `mode` | `safe` | `safe` (`0.35 m/s`) or `fast` (`0.95 m/s`) — always test `safe` first! |
+| `enable_ekf` | `true` | Launch `ekf_filter_node` |
+| `enable_lane_switch` | `false` | `false` = Task 1 (E-stop on obstacle); `true` = Task 2 (lane switching) |
+| `enable_camera` | `true` | Launch `camera_ros` OV5647 CSI driver (`320×240 @ 30 FPS`) |
+| `camera_tilt_deg` | `30.0` | Physical downward camera angle `[deg]` |
+| `serial_port` | `/dev/ttyUSB0` | ESP32 USB-UART device (auto-falls back to `/dev/ttyUSB1`, `/dev/ttyACM0`) |
+| `baud_rate` | `230400` | ESP32 serial baud rate |
+| `apply_imu_calib` | `true` | Apply `imu_calib.yaml` in `esp32_bridge_node` (`false` during raw IMU calibration) |
+| `enable_tof_calib` | `true` | Run `tof_calib_node --mode apply` (`/tof/range_raw -> /tof/range`) |
+| `enable_encoder_filter` | `true` | Run `encoder_filter_node --mode filter` (`/wheel/odom_unfiltered -> /wheel/odom_raw`) |
+| `obstacle_detect_dist_m` | `0.60` | ToF trigger threshold (`0.60` Task 1, `0.80–0.85` Task 2 on VL53L0X) |
+| `obstacle_clear_dist_m` | `0.80` | ToF clear hysteresis threshold (`0.80` Task 1, `0.95–1.00` Task 2) |
+
+```bash
+ws_amr
+# Task 1 (Safe Mode)
+ros2 launch amr_robot real.launch.py mode:=safe
+
+# Task 2 (Safe Mode with Sensor-Triggered Lane Switching)
+ros2 launch amr_robot real.launch.py mode:=safe enable_lane_switch:=true obstacle_detect_dist_m:=0.85 obstacle_clear_dist_m:=1.00
+
+# Trigger Software Emergency Stop anytime from another terminal
+ros2 topic pub --once /estop std_msgs/msg/Bool "{data: true}"
+```
+
+### 6.3 Hardware Calibration Utilities
+```bash
+ws_amr
+
+# 1. Stationary IMU gyro bias & noise covariance (10 s still, 500 samples @ 50 Hz)
+ros2 run amr_robot imu_gyro_calib --mode stationary --samples 500 \
+  --yaml ~/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/imu_calib.yaml
+
+# 2. IMU gyro Z-axis scale check (rotate 360 deg CCW)
+ros2 run amr_robot imu_gyro_calib --mode z-scale --target-deg 360.0 \
+  --yaml ~/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/imu_calib.yaml
+
+# 3. VL53L0X ToF multi-point calibration & independent validation
+ros2 run amr_robot tof_calib_node --mode calibrate \
+  --yaml ~/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/tof_calib.yaml
+ros2 run amr_robot tof_calib_node --mode validate \
+  --yaml ~/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/tof_calib.yaml
+
+# 4. 4WD Wheel Encoder straight-line radius & in-place skid track-width calibration
+#    (Requires esp32_bridge_node running with -p odom_topic:=/wheel/odom_unfiltered)
+ros2 run amr_robot encoder_filter_node --mode calibrate-straight --distance-m 2.0 \
+  --yaml ~/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/encoder_calib.yaml
+ros2 run amr_robot encoder_filter_node --mode calibrate-rotate --target-deg 360.0 \
+  --yaml ~/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/encoder_calib.yaml
+```
+
+---
+
+## 7. Troubleshooting Quick Reference
+
+| Symptom | Cause & Fix |
+|---|---|
+| Gazebo fails to spawn or hangs on old world | Clean leftover processes: `pkill -f "gz sim"; pkill -f parameter_bridge; pkill -f ekf_node` |
+| `control_node` stays in `EMERGENCY_STOP (competing /cmd_vel publisher)` | Another terminal or teleop node is publishing to `/cmd_vel`. Close it and verify `ros2 topic info /cmd_vel -v` shows only `control_node`. |
+| `lane_node` shows `conf: 0.00` on real floor | Under bright glare, tune live: `ros2 param set /lane_node max_tape_gray 115` and `adaptive_c 14.0`, then save into `amr_robot/config/lane_vision.yaml`. |
+| `colcon build` fails with mixed workspace paths | Open a **fresh terminal**, run `source /opt/ros/jazzy/setup.bash`, and rebuild inside `~/MCT443s-AMR-Project/ros2_ws`. |
+| `/dev/ttyUSB0: Permission denied` on Raspberry Pi 4 | Add user to `dialout`: `sudo usermod -aG dialout $USER` and log out/in. |
+| `sim_gui` doesn't show BEV video | Ensure `Stream Live BEV Video in GUI` checkbox is checked and simulation is running (`ROS 2 LIVE` indicator is green). |

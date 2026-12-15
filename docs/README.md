@@ -1,6 +1,9 @@
 # Project Documentation & Validation Logs
 
-## Completed Simulation & Software Milestone Documentation
+## Completed Simulation, Software & Hardware-Prep Documentation
+- **[Complete Run & Operations Manual](RUN_MANUAL.md)** — Step-by-step guide covering `./launch_sim_gui.sh`, `./launch_hw_gui.sh`, every CLI launch option (`sim.launch.py`, `real.launch.py`, `display.launch.py`), viva inspection commands, calibration CLIs, and troubleshooting fixes.
+- **[Step-by-Step Hardware Calibration Guide (`hw_gui`)](HW_GUI_CALIBRATION_GUIDE.md)** — End-to-end Laptop ↔ Headless Raspberry Pi 4 guide covering Wi-Fi/SSH setup, wheels-lifted bench polarity checks, IMU calibration, 4WD encoder (`r_eff`/`b_eff`) calibration, ToF spot-check/recalibration, 30-second hall lighting/BEV tuning, YAML `scp` sync, and first safe track run.
+- **[Complete Arabic Project & Viva Guide (PDF)](MCT443s_AMR_Complete_Guide_Arabic.pdf)** — 17-page illustrated Arabic guide covering the entire project from zero + 22 professor discussion Q&As.
 - **[Mathematical Modeling, Control Design & ROS 2 Architecture](MATHEMATICAL_MODELING_AND_ARCHITECTURE.md)** — Covers Sections 5.1–5.6 and Technical Report Sections 1–8 (4WD skid-steer kinematics, motion equations, URDF mass/inertia budget, perception/BEV math, EKF formulation, Stanley & skewed-cosine S-curve control laws, 9-state FSM, and live Gazebo + RViz2 demo commands).
 - **[Simulation Results, Plots & Performance Analysis](simulation/SIMULATION_RESULTS_AND_ANALYSIS.md)** — Covers Sections 7.1–7.4 and Technical Report Sections 4, 9–11 (3-run competition benchmarks, 5 engineering plots, 3 live BEV camera overlays, EKF vs. raw odometry analysis, and [benchmark_summary.csv](simulation/benchmark_summary.csv)).
 - **[CAD & URDF Validation Report](urdf/VALIDATION_REPORT.md)** — SolidWorks `Assem2.SLDASM` dimensions, mass/inertia validation (`3.553 kg`), TF tree, and orthographic/isometric views.

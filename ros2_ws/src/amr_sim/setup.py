@@ -26,6 +26,8 @@ setup(
     description='Gazebo Harmonic simulation worlds and bridge for the MCT443s AMR (Laptop Only).',
     license='MIT',
     entry_points={
-        'console_scripts': [],
+        'console_scripts': [
+            'sim_gui = amr_sim.sim_gui:main',
+        ],
     },
 )

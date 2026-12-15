@@ -37,3 +37,27 @@ ros2 run amr_robot encoder_filter_node --mode calibrate-rotate --target-deg 360.
 In `real.launch.py`, `encoder_filter_node` runs automatically by default (`enable_encoder_filter:=true`), filtering `/wheel/odom_unfiltered -> /wheel/odom_raw` with I2C glitch/spike rejection, 3-sample median + light EMA (`α = 0.65`), stationary deadband, and turn-slip-aware covariance before `ekf_filter_node`.
 
 > **Real-Hardware Speed Note:** GA25-370 (12V, 250 RPM, 1:34) motors have a no-load top speed of `1.10 m/s` (`0.95 m/s` loaded cruise, `1.05 m/s` cap in `fast_mode.yaml`). Always validate physical track runs in `mode:=safe` (`0.35 m/s`) first before switching to `mode:=fast`.
+
+---
+
+## 3. Remote Hardware Calibration & Control Studio GUI (Laptop ↔ Headless Pi 4)
+
+Because the Raspberry Pi 4 runs headless on the robot, you can calibrate, tune lighting, teleop-test, and launch autonomous runs from your **laptop over Wi-Fi** using `hw_gui`:
+
+```bash
+# One-time setup (same Wi-Fi / hotspot on Laptop & Pi 4):
+ssh-copy-id pi@raspberrypi.local          # Passwordless SSH + SCP for GUI buttons
+export ROS_DOMAIN_ID=42                   # Put the same ID in ~/.bashrc on BOTH laptop and Pi 4
+
+# Launch the Hardware Calibration & Control Studio on your Laptop:
+cd ~/MCT443s-AMR-Project
+./launch_hw_gui.sh
+```
+
+**What the 4 Tabs Cover:**
+1. **Bench Test + Teleop:** Start `esp32_bridge_node` (+ `encoder_filter_node`) on the Pi over SSH, verify live Hz & polarity of all sensors, and test wheels-lifted hold-to-move teleop (gated `/cmd_vel` publisher automatically destroyed before autonomous runs so `control_node` never sees a competing publisher).
+2. **4-Sensor Calibration:** Guided IMU stationary bias & 360° Z-scale (`imu_calib.yaml`), 4WD straight wheel radius `r_eff` & 360° skid track-width `b_eff` (`encoder_calib.yaml`), VL53L0X ToF spot-check + multi-point calibration launchers (`tof_calib.yaml`), and one-click `scp` YAML push/pull to the Pi 4.
+3. **Hall Lighting + BEV:** Streams Wi-Fi-friendly `/perception/debug_image/compressed` from the Pi 4, hot-tunes `max_tape_gray`, `adaptive_c`, `max_tape_chroma`, `camera_tilt_deg`, and BEV bounds on `/lane_node` live without restarting, and saves + syncs `lane_vision.yaml`.
+4. **Real Track Run:** Launches `real.launch.py` remotely via SSH with auto-updated Task 1 / Task 2 ToF thresholds, live color-coded 9-state FSM banner, track progress bar, persistent **Spacebar E-STOP** (`/estop = true`), and a 3-run hardware competition scorecard.
+
+> **Full Step-by-Step Walkthrough:** Follow [docs/HW_GUI_CALIBRATION_GUIDE.md](../docs/HW_GUI_CALIBRATION_GUIDE.md) to calibrate every sensor (IMU, 4WD Encoders, VL53L0X ToF, OV5647 Hall Lighting/BEV) and sync all YAMLs to the Raspberry Pi 4 from start to finish.
