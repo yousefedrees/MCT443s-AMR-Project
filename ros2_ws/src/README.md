@@ -1,12 +1,20 @@
 # ROS 2 Jazzy Workspace
 
-Packages currently in `ros2_ws/src/` (additional packages can be added as needed):
-- `amr_interfaces` (`ament_cmake`, Laptop + Pi 4): `LaneState.msg`, `ObstacleState.msg`
-- `amr_robot` (`ament_python`, Laptop + Pi 4): `lane_node.py`, `obstacle_node.py`, `control_node.py`, `esp32_bridge_node.py`, `imu_gyro_calib.py`, pure ROS 2 `urdf/amr.urdf.xacro`, `config/` YAMLs (`lane_vision.yaml`, `safe_mode.yaml`, `fast_mode.yaml`, `camera_calib.yaml`, `imu_calib.yaml`, `encoder_calib.yaml`, `tof_calib.yaml`, `ekf.yaml`), `launch/core.launch.py` & `real.launch.py`
-- `amr_sim` (`ament_python`, Laptop Only — add `COLCON_IGNORE` on Pi 4): Gazebo Harmonic Task 1 & 2 worlds, `urdf/amr_gz.urdf.xacro`, `config/gz_bridge.yaml`, `launch/sim.launch.py`
+Packages in `ros2_ws/src/`:
+- **`amr_interfaces`** (`ament_cmake`, Laptop + Pi 4): `LaneState.msg`, `ObstacleState.msg`.
+- **`amr_robot`** (`ament_python`, Laptop + Pi 4):
+  - Core autonomy nodes: `lane_node.py`, `obstacle_node.py`, `control_node.py`, `env_viz_node.py`.
+  - Hardware & calibration nodes: `esp32_bridge_node.py`, `imu_gyro_calib.py`, `tof_calib_node.py`, `encoder_filter_node.py`.
+  - Pure ROS 2 4WD URDF (`urdf/amr.urdf.xacro`), YAML configs (`lane_vision.yaml`, `safe_mode.yaml`, `fast_mode.yaml`, `ekf.yaml`, `camera_calib.yaml`, `imu_calib.yaml`, `tof_calib.yaml`, `encoder_calib.yaml`, `robot_physical_parameters.yaml`), launch files (`core.launch.py`, `real.launch.py`, `display.launch.py`), and `pytest` unit tests (`test/test_core_algorithms.py`).
+- **`amr_sim`** (`ament_python`, Laptop Only — add `COLCON_IGNORE` on Pi 4):
+  - Gazebo Harmonic Task 1 & Task 2 worlds (`worlds/`), Gazebo URDF/physics/sensor plugins (`urdf/amr_gz.urdf.xacro`), `config/gz_bridge.yaml`, RViz2 simulation demo (`rviz/sim_demo.rviz`), launch files (`sim.launch.py`, `gazebo_empty.launch.py`), and `pytest` regression tests (`test/test_sim_assets.py`).
 
-## Workspace Build Rules
+## Build & Test Commands
+```bash
+cd ~/MCT443s-AMR-Project/ros2_ws
+colcon build --symlink-install
+source install/setup.bash
+colcon test && colcon test-result --all
+```
 - Clone into a path with **no spaces** (e.g., `~/MCT443s-AMR-Project`).
-- Run `colcon build --symlink-install` in a **clean terminal** (only `/opt/ros/jazzy/setup.bash` sourced).
-- Source `install/setup.bash` (`ws_amr`) in every terminal running AMR nodes or custom messages.
-- On RPi 4: `touch ros2_ws/src/amr_sim/COLCON_IGNORE` before building.
+- On Raspberry Pi 4: `touch ros2_ws/src/amr_sim/COLCON_IGNORE` before building.

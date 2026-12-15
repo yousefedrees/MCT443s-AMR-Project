@@ -15,7 +15,7 @@ Subscribed Topics:
     /estop    (std_msgs/msg/Bool)        Optional software emergency stop latch
 
 Published Topics (RELIABLE depth-10 — compatible with RELIABLE & BEST_EFFORT subs):
-    /wheel/odom_raw  (nav_msgs/msg/Odometry)  Differential-drive wheel odometry (no TF; EKF owns odom->base_footprint)
+    /wheel/odom_raw  (nav_msgs/msg/Odometry)  4WD skid-steer wheel odometry (no TF; EKF owns odom->base_footprint)
     /imu/data_raw    (sensor_msgs/msg/Imu)    6-DOF IMU stream in imu_link (optional imu_calib.yaml correction)
     /tof/range_raw   (sensor_msgs/msg/Range)  Raw 1D VL53L0X ToF distance in tof_link (REP-117; calibrated by tof_calib_node)
 """
@@ -200,7 +200,7 @@ class Esp32BridgeNode(Node):
         self.create_subscription(Twist, '/cmd_vel', self._cmd_cb, 10)
         self.create_subscription(Bool, '/estop', self._estop_cb, 10)
 
-        self.odom_pub = self.create_publisher(Odometry, '/wheel/odom_raw', pub_qos)
+        self.odom_pub = self.create_publisher(Odometry, self.odom_topic, pub_qos)
         self.imu_pub = self.create_publisher(Imu, '/imu/data_raw', pub_qos)
         self.tof_pub = self.create_publisher(Range, self.tof_topic, pub_qos)
 
@@ -226,8 +226,8 @@ class Esp32BridgeNode(Node):
         self.declare_parameter('baud_rate', 230400)
         self.declare_parameter('cmd_rate_hz', 50.0)
         self.declare_parameter('cmd_timeout_s', 0.30)
-        self.declare_parameter('max_linear_mps', 1.20)
-        self.declare_parameter('max_angular_radps', 4.00)
+        self.declare_parameter('max_linear_mps', 1.05)
+        self.declare_parameter('max_angular_radps', 3.50)
 
         self.declare_parameter('wheel_radius_m', 0.0420)
         self.declare_parameter('wheel_separation_m', 0.2570)
@@ -237,6 +237,7 @@ class Esp32BridgeNode(Node):
         self.declare_parameter('imu_calib_file', '')
         self.declare_parameter('encoder_calib_file', '')
 
+        self.declare_parameter('odom_topic', '/wheel/odom_raw')
         self.declare_parameter('tof_topic', '/tof/range_raw')
         self.declare_parameter('tof_min_range_m', 0.03)
         self.declare_parameter('tof_max_range_m', 2.00)
@@ -261,6 +262,7 @@ class Esp32BridgeNode(Node):
         self.imu_calib_file: str = str(self.get_parameter('imu_calib_file').value)
         self.encoder_calib_file: str = str(self.get_parameter('encoder_calib_file').value)
 
+        self.odom_topic: str = str(self.get_parameter('odom_topic').value)
         self.tof_topic: str = str(self.get_parameter('tof_topic').value)
         self.tof_min_range_m: float = float(self.get_parameter('tof_min_range_m').value)
         self.tof_max_range_m: float = float(self.get_parameter('tof_max_range_m').value)

@@ -7,7 +7,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -16,6 +16,7 @@ def generate_launch_description() -> LaunchDescription:
     pkg_share = get_package_share_directory('amr_robot')
     default_calib_url = 'file://' + os.path.join(pkg_share, 'config', 'camera_calib.yaml')
     default_tof_calib_file = os.path.join(pkg_share, 'config', 'tof_calib.yaml')
+    default_encoder_calib_file = os.path.join(pkg_share, 'config', 'encoder_calib.yaml')
     xacro_file = os.path.join(pkg_share, 'urdf', 'amr.urdf.xacro')
 
     mode = LaunchConfiguration('mode')
@@ -32,6 +33,14 @@ def generate_launch_description() -> LaunchDescription:
     apply_imu_calib = ParameterValue(LaunchConfiguration('apply_imu_calib'), value_type=bool)
     enable_tof_calib = LaunchConfiguration('enable_tof_calib')
     tof_calib_file = LaunchConfiguration('tof_calib_file')
+    enable_encoder_filter = LaunchConfiguration('enable_encoder_filter')
+    encoder_calib_file = LaunchConfiguration('encoder_calib_file')
+    obstacle_detect_dist_m = LaunchConfiguration('obstacle_detect_dist_m')
+    obstacle_clear_dist_m = LaunchConfiguration('obstacle_clear_dist_m')
+
+    bridge_odom_topic = PythonExpression([
+        "'/wheel/odom_unfiltered' if '", enable_encoder_filter, "'.strip().lower() == 'true' else '/wheel/odom_raw'"
+    ])
 
     robot_description = ParameterValue(
         Command(['xacro ', xacro_file, ' camera_tilt_deg:=', camera_tilt_deg]),
@@ -109,6 +118,26 @@ def generate_launch_description() -> LaunchDescription:
             default_value=default_tof_calib_file,
             description='Path to calibrated tof_calib.yaml used by tof_calib_node --mode apply',
         ),
+        DeclareLaunchArgument(
+            'enable_encoder_filter',
+            default_value='true',
+            description='Launch encoder_filter_node (/wheel/odom_unfiltered -> filtered /wheel/odom_raw)',
+        ),
+        DeclareLaunchArgument(
+            'encoder_calib_file',
+            default_value=default_encoder_calib_file,
+            description='Path to encoder_calib.yaml for encoder_filter_node',
+        ),
+        DeclareLaunchArgument(
+            'obstacle_detect_dist_m',
+            default_value='0.60',
+            description='ToF obstacle detection threshold [m] (e.g., 0.60 Task 1, 0.85 Task 2)',
+        ),
+        DeclareLaunchArgument(
+            'obstacle_clear_dist_m',
+            default_value='0.80',
+            description='ToF obstacle clear hysteresis threshold [m] (e.g., 0.80 Task 1, 1.00 Task 2)',
+        ),
         Node(
             package='robot_state_publisher',
             executable='robot_state_publisher',
@@ -127,7 +156,21 @@ def generate_launch_description() -> LaunchDescription:
                 'serial_port': serial_port,
                 'baud_rate': baud_rate,
                 'apply_imu_calib': apply_imu_calib,
+                'odom_topic': bridge_odom_topic,
             }],
+            output='screen',
+        ),
+        Node(
+            package='amr_robot',
+            executable='encoder_filter_node',
+            name='encoder_filter_node',
+            condition=IfCondition(enable_encoder_filter),
+            arguments=[
+                '--mode', 'filter',
+                '--input-topic', '/wheel/odom_unfiltered',
+                '--output-topic', '/wheel/odom_raw',
+                '--yaml', encoder_calib_file,
+            ],
             output='screen',
         ),
         Node(
@@ -165,6 +208,8 @@ def generate_launch_description() -> LaunchDescription:
                 'use_sim_time': 'false',
                 'enable_ekf': enable_ekf,
                 'enable_lane_switch': enable_lane_switch,
+                'obstacle_detect_dist_m': obstacle_detect_dist_m,
+                'obstacle_clear_dist_m': obstacle_clear_dist_m,
             }.items(),
         ),
     ])

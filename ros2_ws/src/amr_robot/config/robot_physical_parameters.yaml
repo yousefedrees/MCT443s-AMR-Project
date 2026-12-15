@@ -110,3 +110,21 @@ robot_physical_parameters:
     contact_min_depth_m: 0.001
     contact_max_vel_m_s: 0.1
     note: "Uncalibrated preliminary sliding-friction values for 4WD skid-steer; tune mu2 on target floor."
+
+  motors_ga25_370:
+    model: "JGA25-370 (GA25-370) 12V DC Metal-Gear Motor with Hall Quadrature Encoder (4x)"
+    source_url: "https://store.fut-electronics.com/products/ga25-370-motor-encoder"
+    nominal_voltage_v: 12.0
+    gear_ratio: 34.0
+    no_load_rpm: 250.0
+    no_load_wheel_omega_rad_s: 26.18
+    no_load_linear_speed_m_s: 1.10     # 26.18 rad/s * 0.0420 m
+    loaded_cruise_speed_m_s: 0.95      # ~86% no-load (~216 RPM) leaving outer-wheel turning headroom
+    max_linear_velocity_cap_m_s: 1.05  # Firmware & Gazebo DiffDrive ceiling
+    rated_torque_kg_cm: 4.3
+    rated_torque_nm: 0.422
+    stall_torque_kg_cm: 9.0
+    stall_torque_nm: 0.883
+    no_load_current_a: 0.05
+    stall_current_a: 1.20
+    encoder_ppr_wheel: 1500.0          # ~1496 nominal (11 PPR * 4 quadrature * 34 gear ratio)

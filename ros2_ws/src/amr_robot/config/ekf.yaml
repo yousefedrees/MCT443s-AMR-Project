@@ -1,11 +1,11 @@
-# robot_localization EKF configuration for MCT443s Differential-Drive AMR (ROS 2 Jazzy)
+# robot_localization EKF configuration for MCT443s 4WD Skid-Steer AMR (ROS 2 Jazzy)
 #
 # Fusion strategy (2D planar indoor operation):
 #   - odom0 (/wheel/odom_raw @ 50 Hz): fuses ONLY longitudinal velocity (vx) and the
-#     differential-drive nonholonomic zero lateral velocity constraint (vy = 0 at rear axle).
+#     planar zero-lateral-velocity constraint (vy = 0 at base_footprint center).
 #     Raw encoder pose (x, y, yaw) and wheel yaw rate (vyaw) are intentionally NOT fused
 #     to avoid redundant pose+velocity correlation from the same encoders and to prevent
-#     tire-tread rotational slip (2.4% - 8.5% measured in Gazebo) from corrupting heading.
+#     4WD skid-steer rotational slip from corrupting heading.
 #   - imu0 (/imu/data_raw @ 50 Hz): fuses ONLY Z-axis angular velocity (vyaw) in imu_link,
 #     transformed to base_footprint via static TF (rpy = [0, 0, 0], +Z up, +CCW REP-103).
 #     Measured Gazebo IMU gyro noise: stddev = 0.0005 rad/s -> variance = 2.5e-7 rad^2/s^2.
@@ -68,7 +68,7 @@ ekf_filter_node:
     #   Q_x, Q_y = 0.005  -> smooth pose integration without excessive covariance inflation
     #   Q_yaw    = 0.005  -> tight heading integration consistent with low-noise gyro
     #   Q_vx     = 0.025  -> tracks +/-2.0 m/s^2 linear ramps with zero filter lag
-    #   Q_vy     = 0.005  -> tight lateral velocity process noise for nonholonomic rear axle
+    #   Q_vy     = 0.005  -> tight lateral velocity process noise at planar 4WD geometric center
     #   Q_vyaw   = 0.040  -> tracks +/-4.0 rad/s^2 angular ramps crisply (Q*dt = 8e-4 >> R_gyro = 2.5e-7)
     process_noise_covariance: [
       0.005, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,

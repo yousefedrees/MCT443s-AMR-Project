@@ -16,6 +16,7 @@ def generate_launch_description() -> LaunchDescription:
     mode = LaunchConfiguration('mode')
     use_sim_time = ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
     enable_ekf = LaunchConfiguration('enable_ekf')
+    enable_viz = LaunchConfiguration('enable_viz')
     enable_lane_switch = ParameterValue(LaunchConfiguration('enable_lane_switch'), value_type=bool)
     obstacle_detect_dist_m = ParameterValue(
         LaunchConfiguration('obstacle_detect_dist_m'), value_type=float
@@ -46,6 +47,11 @@ def generate_launch_description() -> LaunchDescription:
             'enable_ekf',
             default_value='true',
             description='Launch robot_localization EKF node (owns odom -> base_footprint TF)',
+        ),
+        DeclareLaunchArgument(
+            'enable_viz',
+            default_value='false',
+            description='Launch env_viz_node for RViz2 local environment markers & EKF/raw paths',
         ),
         DeclareLaunchArgument(
             'enable_lane_switch',
@@ -99,6 +105,14 @@ def generate_launch_description() -> LaunchDescription:
                     'enable_lane_switch': enable_lane_switch,
                 },
             ],
+            output='screen',
+        ),
+        Node(
+            package='amr_robot',
+            executable='env_viz_node',
+            name='env_viz_node',
+            condition=IfCondition(enable_viz),
+            parameters=[{'use_sim_time': use_sim_time}],
             output='screen',
         ),
     ])

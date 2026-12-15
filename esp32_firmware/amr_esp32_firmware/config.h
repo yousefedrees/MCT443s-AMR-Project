@@ -1,17 +1,20 @@
 #pragma once
 // ============================================================================
-// MCT443s AMR — ESP32 Low-Level Firmware Hardware Configuration
+// MCT443s AMR — ESP32 Low-Level Firmware Hardware Configuration (4WD Skid-Steer)
 // ============================================================================
 // Hardware Platform:
 //   - ESP32 DevKit (Arduino IDE)
+//   - 4x GA25-370 (JGA25-370) 12V DC Metal-Gear Motors w/ Hall Encoders
+//     * Gear ratio: 1:34 | No-load: 250 RPM (~1.10 m/s @ r=0.042 m)
+//     * Loaded cruise: ~0.95 m/s | Rated torque: 4.3 kg*cm (0.422 N*m)
+//     * Stall torque: 9.0 kg*cm (0.883 N*m) | Encoder: ~1500 PPR (44 * 34 = 1496)
 //   - Hiwonder 4-Channel Encoder DC Motor Driver (SA8870C) on I2C 0x34
 //   - MPU6050 6-DOF IMU on I2C 0x68
 //   - VL53L0X (default) or VL53L1X 1D ToF LiDAR on I2C 0x29
 //   - Raspberry Pi 4 <-> ESP32 USB Serial @ 230400 baud (CSV + XOR checksum)
 //
 // Adjust the constants below if your wiring, motor channels, or encoder polarity
-// differ on the final chassis. Always test FIRST with drive wheels lifted off
-// the ground!
+// differ on the final chassis. Always test FIRST with all 4 drive wheels lifted!
 // ============================================================================
 
 // --- Serial Link (RPi 4 <-> ESP32) ---
@@ -32,39 +35,39 @@
 #define HIWONDER_ENCODER_ADDR      60
 #define HIWONDER_MOTOR_TYPE_JGB    3
 
-// --- Differential-Drive Motor Channel Mapping (0=M1, 1=M2, 2=M3, 3=M4) ---
-// Matches your existing sketch mapping:
-//   M1 (idx 0) = FR (unused after caster swap -> sent 0)
-//   M2 (idx 1) = FL (unused after caster swap -> sent 0)
-//   M3 (idx 2) = RR -> Right drive wheel
-//   M4 (idx 3) = RL -> Left drive wheel
-// If you plugged the 2 rear drive motors into M1 & M2 instead, change indices here.
-#define RIGHT_MOTOR_IDX        1
-#define LEFT_MOTOR_IDX         0
+// --- 4WD Skid-Steer Motor Channel Mapping (0=M1, 1=M2, 2=M3, 3=M4) ---
+// All 4 GA25-370 motors are independently driven (left pair = FL & RL, right pair = FR & RR).
+// Verify channel indices and signs on the bench with all 4 wheels lifted off the ground!
+#define FL_MOTOR_IDX           0   // M1 -> Front-Left
+#define FR_MOTOR_IDX           1   // M2 -> Front-Right
+#define RR_MOTOR_IDX           2   // M3 -> Rear-Right
+#define RL_MOTOR_IDX           3   // M4 -> Rear-Left
 
 // Motor command & encoder polarity so that +v_mps drives FORWARD (+X)
 // and +w_radps turns COUNTER-CLOCKWISE (+Z, ROS REP-103: vR > vL).
-// In your previous sketch, negative command drove forward -> default sign = -1.
-// Verify on bench with wheels off the ground before placing robot on the floor!
-#define LEFT_MOTOR_SIGN        (-1)
-#define RIGHT_MOTOR_SIGN       (-1)
-#define LEFT_ENC_SIGN          (-1)
-#define RIGHT_ENC_SIGN         (-1)
+#define FL_MOTOR_SIGN          (-1)
+#define RL_MOTOR_SIGN          (-1)
+#define FR_MOTOR_SIGN          (-1)
+#define RR_MOTOR_SIGN          (-1)
+
+#define FL_ENC_SIGN            (-1)
+#define RL_ENC_SIGN            (-1)
+#define FR_ENC_SIGN            (-1)
+#define RR_ENC_SIGN            (-1)
 
 // --- Robot Kinematics & Encoder Geometry (match robot_physical_parameters.yaml) ---
 #define WHEEL_RADIUS_M         0.0420f   // 84.0 mm loaded effective OD (85.0 mm unloaded CAD)
 #define WHEEL_SEPARATION_M     0.2570f   // 4WD track width (with 30 mm couplers)
-#define ENCODER_PPR            1500.0f   // Pulses per full wheel revolution (Hiwonder total ticks)
-#define MAX_REALISTIC_WHEEL_MPS 2.5f     // Glitch rejection cap on single encoder read
+#define WHEELBASE_M            0.1800f   // 4WD front-to-rear axle distance
+#define ENCODER_PPR            1500.0f   // GA25-370 1:34 quadrature ticks/wheel rev (~1496-1500)
+#define MAX_REALISTIC_WHEEL_MPS 1.50f    // Glitch rejection cap (> 1.10 m/s no-load)
 
-// --- Hiwonder Speed Scaling & Outer Velocity Trim PI ---
-// In your previous sketch: speed_cmd = rpm / 4.0f (0.25 cmd units per RPM).
-// Set USE_WHEEL_PI_TRIM to 1 to let the ESP32 trim steady-state speed error on top
-// of the Hiwonder internal controller; set to 0 for pure feedforward scaling.
+// --- GA25-370 (12V, 250 RPM, 1:34) Speed Scaling & Outer Velocity Trim PI ---
+#define MOTOR_NO_LOAD_RPM      250.0f
 #define HIWONDER_CMD_PER_RPM   0.25f
 #define HIWONDER_MAX_CMD       100       // Safety cap (max hardware is 127)
-#define MAX_CMD_LINEAR_MPS     1.20f     // Clamp incoming linear velocity [m/s]
-#define MAX_CMD_ANGULAR_RADPS  4.00f     // Clamp incoming angular velocity [rad/s]
+#define MAX_CMD_LINEAR_MPS     1.05f     // GA25-370 loaded peak cap (no-load ceiling = 1.10 m/s)
+#define MAX_CMD_ANGULAR_RADPS  3.50f     // Clamp incoming angular velocity [rad/s]
 
 #define USE_WHEEL_PI_TRIM      1
 #define WHEEL_KP               15.0f     // [cmd units / (m/s)]
@@ -81,10 +84,10 @@
 #define IMU_SIGN_Z             (1.0f)
 
 // --- ToF Sensor Selection (I2C 0x29) ---
-// 0 = VL53L0X (Pololu VL53L0X library — matches your current sketch)
+// 0 = VL53L0X (Pololu VL53L0X library — calibrated in tof_calib.yaml)
 // 1 = VL53L1X (Pololu VL53L1X library — supports Long Mode + 8x8 SPAD ROI)
 #define USE_VL53L1X            0
-#define TOF_LONG_RANGE_MODE    1         // VL53L0X Long Range (0.1 MCPS, VCSEL 18/14 -> ~1.5-2.0 m indoors)
+#define TOF_LONG_RANGE_MODE    1         // VL53L0X Long Range (0.1 MCPS, VCSEL 18/14 -> ~1.2-1.5 m indoors)
 #define TOF_TIMING_BUDGET_US   33000UL   // 33 ms (~30 Hz continuous, matches Long Range mode)
 #define TOF_INTER_MEAS_MS      35U       // VL53L1X only (VL53L0X uses back-to-back continuous mode)
 #define TOF_READ_INTERVAL_MS   10UL      // Non-blocking interrupt-status poll interval [ms]

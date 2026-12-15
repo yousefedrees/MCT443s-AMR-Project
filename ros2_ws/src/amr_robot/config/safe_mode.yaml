@@ -15,8 +15,8 @@ control_node:
     lane_topic: "/perception/lane_state"
     obstacle_topic: "/perception/obstacle_state"
 
-    # Task 1 course completion parameters
-    target_distance_m: 10.0          # Full 10.0 m Task 1 track length
+    # Task 1 & Task 2 course completion parameters
+    target_distance_m: 10.05         # Cleanly crosses the 10.0 m finish line with base_footprint center
     finish_stop_tol_m: 0.02          # Stop latching tolerance at finish [m]
     finish_coast_zone_m: 0.65        # Allow straight IMU/EKF finish coasting after lane tape ends in BEV (~9.68 m)
     finish_decel_m_s2: 1.0           # Smooth normal braking deceleration into finish [m/s^2]
@@ -61,6 +61,7 @@ control_node:
     switch_length_m: 1.40            # Longitudinal distance for smooth S-curve transition [m]
     switch_profile_skew: 1.45        # Front-overhang-aware skewed cosine exponent (flattens early near target tape)
     switch_initiate_hold_s: 0.06     # Brief hold in SWITCH_INITIATE while flipping /task/active_lane [s]
+    switch_ff_scale: 1.15            # Mild 4WD skid-steer ICR feedforward compensation
     k_psi_switch: 3.0                # Heading tracking gain during SWITCH_TRANSITION [s^-1]
     k_e_switch: 3.0                  # Lateral error gain during SWITCH_TRANSITION [s^-1]
     k_w_switch: 2.2                  # Stanley atan2 gain during SWITCH_TRANSITION [s^-1]

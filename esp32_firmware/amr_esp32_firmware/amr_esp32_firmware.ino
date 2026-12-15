@@ -140,11 +140,13 @@ static bool initHiwonderDriver() {
   return (Wire.endTransmission() == 0);
 }
 
-static void sendWheelCommands(int8_t left_cmd, int8_t right_cmd) {
+static void sendWheelCommands(int8_t fl_cmd, int8_t rl_cmd, int8_t fr_cmd, int8_t rr_cmd) {
   if (!g_driver_ok) return;
   int8_t m[4] = {0, 0, 0, 0};
-  m[LEFT_MOTOR_IDX]  = left_cmd;
-  m[RIGHT_MOTOR_IDX] = right_cmd;
+  m[FL_MOTOR_IDX] = fl_cmd;
+  m[RL_MOTOR_IDX] = rl_cmd;
+  m[FR_MOTOR_IDX] = fr_cmd;
+  m[RR_MOTOR_IDX] = rr_cmd;
 
   Wire.beginTransmission(HIWONDER_I2C_ADDR);
   Wire.write(HIWONDER_FIXED_SPEED_ADDR);
@@ -157,7 +159,7 @@ static void sendWheelCommands(int8_t left_cmd, int8_t right_cmd) {
 static void hardStopMotors() {
   g_pi_i_left = 0.0f;
   g_pi_i_right = 0.0f;
-  sendWheelCommands(0, 0);
+  sendWheelCommands(0, 0, 0, 0);
 }
 
 static void updateEncoders(float dt_s) {
@@ -183,23 +185,28 @@ static void updateEncoders(float dt_s) {
 
   if (!g_enc_initialized) {
     for (int i = 0; i < 4; ++i) g_prev_raw_ticks[i] = cur[i];
-    g_ticks_left = cur[LEFT_MOTOR_IDX] * LEFT_ENC_SIGN;
-    g_ticks_right = cur[RIGHT_MOTOR_IDX] * RIGHT_ENC_SIGN;
+    g_ticks_left  = (cur[FL_MOTOR_IDX] * FL_ENC_SIGN + cur[RL_MOTOR_IDX] * RL_ENC_SIGN) / 2;
+    g_ticks_right = (cur[FR_MOTOR_IDX] * FR_ENC_SIGN + cur[RR_MOTOR_IDX] * RR_ENC_SIGN) / 2;
     g_enc_initialized = true;
     return;
   }
 
-  int32_t dL = (cur[LEFT_MOTOR_IDX]  - g_prev_raw_ticks[LEFT_MOTOR_IDX])  * LEFT_ENC_SIGN;
-  int32_t dR = (cur[RIGHT_MOTOR_IDX] - g_prev_raw_ticks[RIGHT_MOTOR_IDX]) * RIGHT_ENC_SIGN;
+  int32_t dFL = (cur[FL_MOTOR_IDX] - g_prev_raw_ticks[FL_MOTOR_IDX]) * FL_ENC_SIGN;
+  int32_t dRL = (cur[RL_MOTOR_IDX] - g_prev_raw_ticks[RL_MOTOR_IDX]) * RL_ENC_SIGN;
+  int32_t dFR = (cur[FR_MOTOR_IDX] - g_prev_raw_ticks[FR_MOTOR_IDX]) * FR_ENC_SIGN;
+  int32_t dRR = (cur[RR_MOTOR_IDX] - g_prev_raw_ticks[RR_MOTOR_IDX]) * RR_ENC_SIGN;
 
   for (int i = 0; i < 4; ++i) g_prev_raw_ticks[i] = cur[i];
 
-  g_ticks_left  = cur[LEFT_MOTOR_IDX]  * LEFT_ENC_SIGN;
-  g_ticks_right = cur[RIGHT_MOTOR_IDX] * RIGHT_ENC_SIGN;
+  // Side-averaged 4WD encoder ticks & velocities preserve the frozen TEL serial contract
+  float dL = 0.5f * static_cast<float>(dFL + dRL);
+  float dR = 0.5f * static_cast<float>(dFR + dRR);
+  g_ticks_left  = (cur[FL_MOTOR_IDX] * FL_ENC_SIGN + cur[RL_MOTOR_IDX] * RL_ENC_SIGN) / 2;
+  g_ticks_right = (cur[FR_MOTOR_IDX] * FR_ENC_SIGN + cur[RR_MOTOR_IDX] * RR_ENC_SIGN) / 2;
 
   const float m_per_tick = (2.0f * static_cast<float>(M_PI) * WHEEL_RADIUS_M) / ENCODER_PPR;
-  float raw_vL = (static_cast<float>(dL) * m_per_tick) / dt_s;
-  float raw_vR = (static_cast<float>(dR) * m_per_tick) / dt_s;
+  float raw_vL = (dL * m_per_tick) / dt_s;
+  float raw_vR = (dR * m_per_tick) / dt_s;
 
   if (fabsf(raw_vL) <= MAX_REALISTIC_WHEEL_MPS) {
     g_v_left_mps = RPM_EMA_ALPHA * raw_vL + (1.0f - RPM_EMA_ALPHA) * g_v_left_mps;
@@ -364,14 +371,19 @@ static void updateMotorControl(float dt_s) {
     return;
   }
 
-  // Differential-drive inverse kinematics (REP-103: +X forward, +Z CCW)
+  // 4WD skid-steer inverse kinematics (REP-103: +X forward, +Z CCW)
   float vL_target = g_cmd_v_mps - 0.5f * g_cmd_w_radps * WHEEL_SEPARATION_M;
   float vR_target = g_cmd_v_mps + 0.5f * g_cmd_w_radps * WHEEL_SEPARATION_M;
 
-  int8_t left_cmd  = wheelMpsToHiwonderCmd(vL_target, g_v_left_mps,  g_pi_i_left,  dt_s, LEFT_MOTOR_SIGN);
-  int8_t right_cmd = wheelMpsToHiwonderCmd(vR_target, g_v_right_mps, g_pi_i_right, dt_s, RIGHT_MOTOR_SIGN);
+  int8_t left_mag  = wheelMpsToHiwonderCmd(vL_target, g_v_left_mps,  g_pi_i_left,  dt_s, 1);
+  int8_t right_mag = wheelMpsToHiwonderCmd(vR_target, g_v_right_mps, g_pi_i_right, dt_s, 1);
 
-  sendWheelCommands(left_cmd, right_cmd);
+  int8_t fl_cmd = static_cast<int8_t>(left_mag  * FL_MOTOR_SIGN);
+  int8_t rl_cmd = static_cast<int8_t>(left_mag  * RL_MOTOR_SIGN);
+  int8_t fr_cmd = static_cast<int8_t>(right_mag * FR_MOTOR_SIGN);
+  int8_t rr_cmd = static_cast<int8_t>(right_mag * RR_MOTOR_SIGN);
+
+  sendWheelCommands(fl_cmd, rl_cmd, fr_cmd, rr_cmd);
 }
 
 // ============================================================================

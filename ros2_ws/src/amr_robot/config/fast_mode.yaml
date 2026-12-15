@@ -1,4 +1,6 @@
-# Fast Mode controller parameters (higher cruise speed profile — validate progressively)
+# Fast Mode controller parameters — 4WD Skid-Steer with 4x GA25-370 (12V, 250 RPM, 1:34) Motors
+# Real motor limits: no-load = 1.10 m/s (250 RPM @ r=0.042 m), loaded cruise = 0.95 m/s (~216 RPM),
+# peak cap = 1.05 m/s, rated torque = 0.422 N*m/motor (4x = 40.2 N), DiffDrive accel = +1.8 / -2.0 m/s^2.
 control_node:
   ros__parameters:
     mode: "fast"
@@ -14,32 +16,32 @@ control_node:
     lane_topic: "/perception/lane_state"
     obstacle_topic: "/perception/obstacle_state"
 
-    # Task 1 course completion parameters
-    target_distance_m: 10.0
+    # Course completion parameters
+    target_distance_m: 10.05         # Cleanly crosses the 10.0 m finish line
     finish_stop_tol_m: 0.02
-    finish_coast_zone_m: 0.65
-    finish_decel_m_s2: 1.2
+    finish_coast_zone_m: 0.70
+    finish_decel_m_s2: 1.85          # Smooth braking within Gazebo -2.0 m/s^2 limit
 
-    # Linear velocity profile
-    v_cruise: 0.50                   # Initial fast cruise target [m/s] (validate before increasing further)
-    v_min: 0.12
-    v_switch: 0.28                   # Independently tuned lane-switch speed (validated for footprint clearance)
-    speed_scale_ey: 6.0
-    speed_scale_epsi: 2.0
+    # Linear velocity profile (within GA25-370 12V 250 RPM loaded envelope + turning headroom)
+    v_cruise: 0.95                   # Sustained loaded straightaway cruise [m/s] (~216 RPM)
+    v_min: 0.22
+    v_switch: 0.60                   # Fast, critically-damped S-curve lane-switch speed [m/s]
+    speed_scale_ey: 4.5
+    speed_scale_epsi: 1.5
 
-    # Stanley-inspired lateral & heading controller gains (tuned for 0.50 m/s damping)
-    k_psi: 1.9
-    k_e: 2.0
-    k_w: 1.0
+    # Stanley-inspired lateral & heading controller gains (tuned for 0.95 m/s stability)
+    k_psi: 2.3
+    k_e: 2.6
+    k_w: 1.3
     k_soft: 0.15
     k_d_yaw: 0.22
-    k_psi_coast: 1.8
+    k_psi_coast: 2.2
 
-    # Kinematic & dynamic command limits
-    max_lin_accel: 1.0
-    max_lin_decel: 1.5
-    max_ang_accel: 2.5
-    max_ang_vel: 1.2
+    # Kinematic & dynamic command limits (strictly within GA25-370 & Gazebo DiffDrive caps)
+    max_lin_accel: 1.80
+    max_lin_decel: 2.00
+    max_ang_accel: 3.50
+    max_ang_vel: 3.00
 
     # Safety monitoring thresholds
     min_confidence: 0.30
@@ -55,30 +57,31 @@ control_node:
     max_ekf_wz_cov: 0.02
     check_cmd_vel_conflicts: true
 
-    # Task 2 autonomous lane-switching parameters (inactive unless enable_lane_switch=true)
+    # Task 2 autonomous lane-switching parameters (tuned for minimal overshoot + high clearance)
     lane_width_m: 0.40
-    switch_length_m: 1.40
-    switch_profile_skew: 1.45
-    switch_initiate_hold_s: 0.06
-    k_psi_switch: 3.0
-    k_e_switch: 3.0
-    k_w_switch: 2.2
-    k_d_yaw_switch: 0.14
-    switch_blend_start_u: 0.70
+    switch_length_m: 1.36            # Compact critically-damped S-curve length [m]
+    switch_profile_skew: 1.36        # Early obstacle clearance + flat zero-overshoot entry
+    switch_initiate_hold_s: 0.05     # Minimal pre-brake hold for maximum obstacle clearance [s]
+    switch_ff_scale: 1.22            # 4WD skid-steer ICR curvature feedforward compensation
+    k_psi_switch: 5.6                # High heading tracking gain (prevents yaw overshoot past psi_ref)
+    k_e_switch: 2.1                  # Critically damped lateral gain (no entry over-steering)
+    k_w_switch: 1.5
+    k_d_yaw_switch: 0.20
+    switch_blend_start_u: 0.55       # Early EKF->camera blending pulls robot dead-center before u=1
     switch_blend_min_conf: 0.45
     switch_cam_agree_m: 0.12
     switch_complete_min_conf: 0.45
     switch_complete_ey_tol: 0.08
     switch_complete_epsi_tol: 0.18
     switch_lane_loss_timeout_s: 1.20
-    max_switch_time_s: 14.0
+    max_switch_time_s: 10.0
     max_switch_overshoot_m: 0.55
     hard_estop_dist_m: 0.38
     target_lane_check_lat_m: 0.18
     target_lane_blocked_dist_m: 0.75
     min_switch_remaining_dist_m: 0.80
-    settle_dist_m: 0.40
-    settle_min_time_s: 0.50
-    max_settle_time_s: 8.0
+    settle_dist_m: 0.22              # Fast settle verification before re-accelerating to v_cruise
+    settle_min_time_s: 0.20
+    max_settle_time_s: 6.0
     settle_ey_tol: 0.035
     settle_epsi_tol: 0.07

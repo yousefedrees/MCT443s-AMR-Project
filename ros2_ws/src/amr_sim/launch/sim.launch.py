@@ -1,4 +1,4 @@
-"""Gazebo Harmonic simulation launch file (Laptop Only — Gazebo + ros_gz_bridge + core.launch.py)."""
+"""Gazebo Harmonic simulation launch file (Laptop Only — Gazebo + ros_gz_bridge + core.launch.py + optional RViz2)."""
 
 import os
 
@@ -10,7 +10,7 @@ from launch.actions import (
     OpaqueFunction,
     SetEnvironmentVariable,
 )
-from launch.conditions import UnlessCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -19,6 +19,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def _launch_gazebo_world(context, sim_share: str, ros_gz_sim_share: str):
     task_val = LaunchConfiguration('task').perform(context).strip().lower()
+    headless_val = LaunchConfiguration('headless').perform(context).strip().lower() in ('true', '1', 'yes')
     task_worlds = {
         '1': os.path.join(sim_share, 'worlds', 'task1_lane.sdf'),
         '2': os.path.join(sim_share, 'worlds', 'task2_obstacles.sdf'),
@@ -30,12 +31,13 @@ def _launch_gazebo_world(context, sim_share: str, ros_gz_sim_share: str):
         )
 
     world_file = task_worlds[task_val]
+    gz_flags = '-r -s' if headless_val else '-r'
     return [
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(ros_gz_sim_share, 'launch', 'gz_sim.launch.py')
             ),
-            launch_arguments={'gz_args': f'-r {world_file}'}.items(),
+            launch_arguments={'gz_args': f'{gz_flags} {world_file}'}.items(),
         ),
     ]
 
@@ -49,16 +51,22 @@ def generate_launch_description() -> LaunchDescription:
 
     xacro_file = os.path.join(sim_share, 'urdf', 'amr_gz.urdf.xacro')
     bridge_config = os.path.join(sim_share, 'config', 'gz_bridge.yaml')
+    rviz_config = os.path.join(sim_share, 'rviz', 'sim_demo.rviz')
 
     mode = LaunchConfiguration('mode')
     task = LaunchConfiguration('task')
     enable_ekf = LaunchConfiguration('enable_ekf')
+    enable_viz = LaunchConfiguration('enable_viz')
+    rviz = LaunchConfiguration('rviz')
     camera_tilt_deg = LaunchConfiguration('camera_tilt_deg')
+    spawn_x = LaunchConfiguration('spawn_x')
+    spawn_y = LaunchConfiguration('spawn_y')
     spawn_z = LaunchConfiguration('spawn_z')
+    spawn_yaw = LaunchConfiguration('spawn_yaw')
 
     enable_lane_switch = PythonExpression(["'true' if '", task, "'.strip() == '2' else 'false'"])
-    obstacle_detect_dist_m = PythonExpression(["'0.85' if '", task, "'.strip() == '2' else '0.60'"])
-    obstacle_clear_dist_m = PythonExpression(["'1.00' if '", task, "'.strip() == '2' else '0.80'"])
+    obstacle_detect_dist_m = PythonExpression(["'1.00' if '", task, "'.strip() == '2' else '0.60'"])
+    obstacle_clear_dist_m = PythonExpression(["'1.10' if '", task, "'.strip() == '2' else '0.80'"])
 
     existing_gz_path = os.environ.get('GZ_SIM_RESOURCE_PATH', '')
     gz_paths = [p for p in [robot_share_parent, sim_share_parent, existing_gz_path] if p]
@@ -86,14 +94,44 @@ def generate_launch_description() -> LaunchDescription:
             description='Enable robot_localization EKF (sole owner of odom -> base_footprint TF)',
         ),
         DeclareLaunchArgument(
+            'enable_viz',
+            default_value='true',
+            description='Enable env_viz_node (RViz2 environment representation markers & paths)',
+        ),
+        DeclareLaunchArgument(
+            'rviz',
+            default_value='false',
+            description='Launch RViz2 preconfigured with amr_sim/rviz/sim_demo.rviz',
+        ),
+        DeclareLaunchArgument(
+            'headless',
+            default_value='false',
+            description='Run Gazebo server headless (-s) without GUI (faster batch benchmarking)',
+        ),
+        DeclareLaunchArgument(
             'camera_tilt_deg',
             default_value='30.0',
             description='Locked camera downward tilt angle in degrees (0/15/30/45/60).',
         ),
         DeclareLaunchArgument(
+            'spawn_x',
+            default_value='0.0',
+            description='Initial spawn X coordinate [m].',
+        ),
+        DeclareLaunchArgument(
+            'spawn_y',
+            default_value='0.0',
+            description='Initial spawn Y coordinate [m].',
+        ),
+        DeclareLaunchArgument(
             'spawn_z',
             default_value='0.005',
-            description='Initial spawn height in meters.',
+            description='Initial spawn height [m].',
+        ),
+        DeclareLaunchArgument(
+            'spawn_yaw',
+            default_value='0.0',
+            description='Initial spawn yaw angle [rad].',
         ),
         SetEnvironmentVariable(
             name='GZ_SIM_RESOURCE_PATH',
@@ -119,9 +157,10 @@ def generate_launch_description() -> LaunchDescription:
             arguments=[
                 '-name', 'mct443s_amr',
                 '-topic', 'robot_description',
-                '-x', '0.0',
-                '-y', '0.0',
+                '-x', spawn_x,
+                '-y', spawn_y,
                 '-z', spawn_z,
+                '-Y', spawn_yaw,
             ],
         ),
         Node(
@@ -152,9 +191,19 @@ def generate_launch_description() -> LaunchDescription:
                 'mode': mode,
                 'use_sim_time': 'true',
                 'enable_ekf': enable_ekf,
+                'enable_viz': enable_viz,
                 'enable_lane_switch': enable_lane_switch,
                 'obstacle_detect_dist_m': obstacle_detect_dist_m,
                 'obstacle_clear_dist_m': obstacle_clear_dist_m,
             }.items(),
+        ),
+        Node(
+            package='rviz2',
+            executable='rviz2',
+            name='rviz2',
+            condition=IfCondition(rviz),
+            arguments=['-d', rviz_config],
+            parameters=[{'use_sim_time': True}],
+            output='screen',
         ),
     ])

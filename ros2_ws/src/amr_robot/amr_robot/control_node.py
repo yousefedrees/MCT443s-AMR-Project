@@ -43,6 +43,8 @@ import math
 from typing import Optional
 
 import rclpy
+from rclpy._rclpy_pybind11 import RCLError
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from geometry_msgs.msg import Twist
@@ -229,6 +231,7 @@ class ControlNode(Node):
         self.declare_parameter('switch_length_m', 1.40)
         self.declare_parameter('switch_profile_skew', 1.45)
         self.declare_parameter('switch_initiate_hold_s', 0.06)
+        self.declare_parameter('switch_ff_scale', 1.0)
         self.declare_parameter('k_psi_switch', 3.0)
         self.declare_parameter('k_e_switch', 3.0)
         self.declare_parameter('k_w_switch', 2.2)
@@ -307,6 +310,7 @@ class ControlNode(Node):
         self.switch_length_m = max(0.60, float(p('switch_length_m')))
         self.switch_profile_skew = max(1.0, float(p('switch_profile_skew')))
         self.switch_initiate_hold_s = max(0.0, float(p('switch_initiate_hold_s')))
+        self.switch_ff_scale = max(0.5, float(p('switch_ff_scale')))
         self.k_psi_switch = float(p('k_psi_switch'))
         self.k_e_switch = float(p('k_e_switch'))
         self.k_w_switch = float(p('k_w_switch'))
@@ -461,7 +465,7 @@ class ControlNode(Node):
         """Evaluate skewed cosine S-curve f(u), f'(u), f''(u) for u in [0, 1].
 
         w(u) = 1 - (1 - u)^q (q >= 1.0): shifts lateral progress earlier and flattens
-        heading early near u -> 1 so the +0.280 m front overhang stays clear of outer tape.
+        heading early near u -> 1 so the +0.190 m front bumper stays clear of outer tape.
         """
         u_c = max(0.0, min(1.0, u))
         q = self.switch_profile_skew
@@ -708,7 +712,7 @@ class ControlNode(Node):
         if self._lane_valid_ever and d_rem <= self.finish_coast_zone_m:
             self._set_state(
                 ControlState.FINISH_COAST,
-                f'tape ended near finish (s={self._s_traveled:.2f} m, d_rem={d_rem:.2f} m)',
+                'tape ended near finish — heading-hold coasting to target distance',
             )
             v_target = min(self.v_cruise, v_finish_cap)
             if self._coast_heading_ref is not None:
@@ -891,11 +895,11 @@ class ControlNode(Node):
             self._publish_cmd(v_next, w_next)
             return
 
-        # 6. Feedforward curvature + smooth lateral/heading feedback control law
+        # 6. Feedforward curvature (scaled by 4WD skid-steer ICR factor chi) + Stanley feedback
         d_err = d_ref - d_est
         psi_err = _wrap_angle(psi_ref - psi_est)
         v_eff = max(self._ekf_v, 0.0)
-        w_ff = v_eff * kappa_ref
+        w_ff = self.switch_ff_scale * v_eff * kappa_ref
         w_fb = (
             self.k_psi_switch * psi_err
             + self.k_w_switch * math.atan2(self.k_e_switch * d_err, v_eff + self.k_soft)
@@ -936,7 +940,7 @@ class ControlNode(Node):
         if conf < self.min_confidence and self._lane_valid_ever and d_rem <= self.finish_coast_zone_m:
             self._set_state(
                 ControlState.FINISH_COAST,
-                f'tape ended during settle near finish (s={self._s_traveled:.2f} m)',
+                'tape ended during settle near finish — heading-hold coasting',
             )
             v_target = min(self.v_cruise, v_finish_cap)
             heading_err = _wrap_angle((self._coast_heading_ref or self._ekf_yaw) - self._ekf_yaw)
@@ -1006,7 +1010,7 @@ def main(args=None) -> None:
     node = ControlNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException, RCLError):
         pass
     finally:
         node.publish_zero_shutdown()
