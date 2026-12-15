@@ -64,7 +64,8 @@ cd ~/MCT443s-AMR-Project
 ```
 In the **top bar** of `hw_gui`:
 1. Set **Target** to `Remote Pi 4 (SSH)` *(or `Local USB` if the ESP32 is plugged directly into your laptop)*.
-2. Enter your Pi address in **Pi SSH** (e.g., `pi@raspberrypi.local`) and workspace path in **Pi WS** (`~/MCT443s-AMR-Project/ros2_ws`).
+2. Confirm your Pi address in **Pi SSH** (default `amr@172.20.10.3`) and workspace path in **Pi WS** (`~/MCT443s-AMR-Project/ros2_ws`).
+   - *Note (Phone Hotspots):* `hw_gui` automatically forwards your laptop's active `ROS_DOMAIN_ID`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, and `ROS_STATIC_PEERS` (including your laptop's own IP) into every SSH command on the Pi, so ROS 2 DDS discovery works seamlessly even on iPhone hotspots that block UDP multicast.
 3. Click **`Test SSH`**.
    - **Pass:** Console prints `[SSH] Connected OK: <hostname> / aarch64`.
 
@@ -76,30 +77,31 @@ In the **top bar** of `hw_gui`:
 
 1. Open **Tab 1 — `1. Bench Test + Teleop`**.
 2. Confirm **Serial Port** is `/dev/ttyUSB0` *(the bridge auto-falls back to `/dev/ttyUSB1` and `/dev/ttyACM0` if needed)*.
-3. Keep both checkboxes checked for this initial check:
+3. Keep all 3 checkboxes checked for this initial check:
    - `[x] Apply imu_calib.yaml`
    - `[x] Run encoder_filter_node alongside bridge`
-4. Click **`▶ Start ESP32 Bridge`**.
+   - `[x] Run tof_calib_node (--mode apply) alongside bridge`
+4. Click **`▶ Start ESP32 Bridge`** *(this automatically clears E-STOP)*.
 5. Check the **Live Sensor Health Strip** at the top of the window:
-   - **Pass:** `● Encoders/Odom: ~50 Hz`, `● IMU: ~50 Hz`, and `● ToF: ~30–50 Hz` all turn **green**.
+   - **Pass:** `● Encoders/Odom: ~50 Hz`, `● IMU: ~50 Hz`, and `● ToF: ~30–50 Hz` all turn **green** *(note: `EKF`, `Camera/Lane`, and `Obstacle` remain `--` in Bench Bridge mode and turn green in Tab 4 when running `real.launch.py`)*.
 6. **Verify Stationary Sensor Readouts** (right-hand panel of Tab 1):
    - `Wheel Filtered vx`: `0.000 m/s`, `Wheel Filtered ωz`: `0.000 rad/s`
    - `IMU Gyro gz (+CCW)`: near `0.0000 rad/s` (within `±0.02 rad/s`)
    - `IMU Accel (ax, ay, az)`: `az ≈ +9.81 m/s²` (`ax, ay ≈ 0`)
-   - `ToF Raw`: hold your hand ~30 cm in front of the VL53L0X lens and verify the number drops smoothly to ~`0.30–0.34 m`.
+   - `ToF Raw` & `ToF Calibrated`: reads `Clear (> 1.2 m)` in open air; hold your hand ~30 cm in front of the VL53L0X lens and verify both drop smoothly to ~`0.30–0.34 m` (raw) and ~`0.28–0.31 m` (calibrated).
 7. **Verify IMU Yaw Sign:** Gently twist the robot counter-clockwise (CCW, looking from above).
    - **Pass:** `IMU Gyro gz (+CCW)` goes **positive (`+`)**. If negative, flip the gyro Z sign in ESP32 firmware before proceeding.
 8. **Verify Motor & Encoder Polarity (Wheels Still Lifted!):**
-   - Check **`[x] ARM Bench Teleop`** (yellow warning checkbox).
-   - Leave `Linear v: 0.15 m/s` and `Angular ω: 0.60 rad/s`.
+   - Check **`[x] ARM Bench Teleop`** (yellow warning checkbox) and wait ~1 s until the status line below the pad turns green: **`Teleop: ARMED [1 sub (CONNECTED)]`**.
+   - Leave `Linear v: 0.20 m/s` and `Angular ω: 0.80 rad/s` *(optionally check `Latch mode` to click-to-drive instead of holding the button)*.
    - Hold each button briefly (`~1 s`) and verify **both** physical wheel rotation AND live encoder telemetry:
 
    | Button Held | Physical Wheels Must Do | Expected Telemetry |
    |---|---|---|
-   | **`▲ FORWARD`** | All 4 wheels spin forward (`+X`) | `Wheel Filtered vx > 0` (~`+0.15 m/s`), `ωz ≈ 0` |
-   | **`▼ REVERSE`** | All 4 wheels spin backward (`-X`) | `Wheel Filtered vx < 0` (~`-0.15 m/s`), `ωz ≈ 0` |
-   | **`↺ LEFT (CCW)`** | Right wheels forward, Left wheels backward | `Wheel Filtered ωz > 0` (~`+0.60 rad/s`), `vx ≈ 0` |
-   | **`↻ RIGHT (CW)`** | Left wheels forward, Right wheels backward | `Wheel Filtered ωz < 0` (~`-0.60 rad/s`), `vx ≈ 0` |
+   | **`▲ FORWARD`** | All 4 wheels spin forward (`+X`) | `Wheel Filtered vx > 0` (~`+0.20 m/s`), `ωz ≈ 0` |
+   | **`▼ REVERSE`** | All 4 wheels spin backward (`-X`) | `Wheel Filtered vx < 0` (~`-0.20 m/s`), `ωz ≈ 0` |
+   | **`↺ LEFT (CCW)`** | Right wheels forward, Left wheels backward | `Wheel Filtered ωz > 0` (~`+0.80 rad/s`), `vx ≈ 0` |
+   | **`↻ RIGHT (CW)`** | Left wheels forward, Right wheels backward | `Wheel Filtered ωz < 0` (~`-0.80 rad/s`), `vx ≈ 0` |
 
 9. **Verify E-STOP:** Hold `▲ FORWARD`, tap **`SPACE`** on your keyboard → all 4 wheels must hard-brake immediately and the top-right status must turn red (`🛑 E-STOP: ACTIVE (BRAKED)`). Click **`Release E-Stop`**.
 10. **Uncheck `[ ] ARM Bench Teleop`** immediately when done.

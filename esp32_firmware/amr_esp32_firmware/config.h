@@ -26,14 +26,17 @@
 // --- I2C Bus (shared by Hiwonder 0x34, MPU6050 0x68, ToF 0x29) ---
 #define I2C_SDA_PIN            21
 #define I2C_SCL_PIN            22
-#define I2C_CLOCK_HZ           400000UL  // 400 kHz Fast Mode (drop to 100000UL if wires are long)
+#define I2C_CLOCK_HZ           100000UL  // 100 kHz Standard Mode (rock-solid on shared Hiwonder + IMU + ToF bus)
 
 // --- Hiwonder 4-Channel SA8870C Motor Driver Registers ---
-#define HIWONDER_I2C_ADDR          0x34
-#define HIWONDER_MOTOR_TYPE_ADDR   20
-#define HIWONDER_FIXED_SPEED_ADDR  51
-#define HIWONDER_ENCODER_ADDR      60
-#define HIWONDER_MOTOR_TYPE_JGB    3
+#define HIWONDER_I2C_ADDR            0x34
+#define HIWONDER_ADC_BAT_ADDR        0
+#define HIWONDER_MOTOR_TYPE_ADDR     20  // 1-byte register! (Do NOT write 4 bytes here — reg 21 is polarity!)
+#define HIWONDER_ENC_POLARITY_ADDR   21  // 1-byte register (0 = normal, 1 = inverted)
+#define HIWONDER_FIXED_SPEED_ADDR    51
+#define HIWONDER_ENCODER_ADDR        60
+#define HIWONDER_MOTOR_TYPE_JGB      3
+#define HIWONDER_ENC_POLARITY_VAL    0
 
 // --- 4WD Skid-Steer Motor Channel Mapping (0=M1, 1=M2, 2=M3, 3=M4) ---
 // All 4 GA25-370 motors are independently driven (left pair = FL & RL, right pair = FR & RR).
@@ -45,15 +48,15 @@
 
 // Motor command & encoder polarity so that +v_mps drives FORWARD (+X)
 // and +w_radps turns COUNTER-CLOCKWISE (+Z, ROS REP-103: vR > vL).
-#define FL_MOTOR_SIGN          (-1)
-#define RL_MOTOR_SIGN          (-1)
-#define FR_MOTOR_SIGN          (-1)
-#define RR_MOTOR_SIGN          (-1)
+#define FL_MOTOR_SIGN          (+1)
+#define RL_MOTOR_SIGN          (+1)
+#define FR_MOTOR_SIGN          (+1)
+#define RR_MOTOR_SIGN          (+1)
 
-#define FL_ENC_SIGN            (-1)
-#define RL_ENC_SIGN            (-1)
-#define FR_ENC_SIGN            (-1)
-#define RR_ENC_SIGN            (-1)
+#define FL_ENC_SIGN            (+1)
+#define RL_ENC_SIGN            (+1)
+#define FR_ENC_SIGN            (+1)
+#define RR_ENC_SIGN            (+1)
 
 // --- Robot Kinematics & Encoder Geometry (match robot_physical_parameters.yaml) ---
 #define WHEEL_RADIUS_M         0.0420f   // 84.0 mm loaded effective OD (85.0 mm unloaded CAD)

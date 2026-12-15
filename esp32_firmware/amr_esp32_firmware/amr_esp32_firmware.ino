@@ -120,24 +120,40 @@ static float wrapAngle(float a) {
 // Hiwonder 4-Channel SA8870C I2C Motor Driver (0x34)
 // ============================================================================
 static bool initHiwonderDriver() {
-  Wire.beginTransmission(HIWONDER_I2C_ADDR);
-  Wire.write(HIWONDER_MOTOR_TYPE_ADDR);
-  for (int i = 0; i < 4; ++i) {
+  // Register 20 (MOTOR_TYPE) is a SINGLE byte — writing 4 bytes would overflow into
+  // register 21 (MOTOR_ENCODER_POLARITY) and break the Hiwonder internal PID controller!
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    Wire.beginTransmission(HIWONDER_I2C_ADDR);
+    Wire.write(HIWONDER_MOTOR_TYPE_ADDR);
     Wire.write(static_cast<uint8_t>(HIWONDER_MOTOR_TYPE_JGB));
-  }
-  uint8_t err = Wire.endTransmission();
-  if (err != 0) {
-    return false;
-  }
-  delay(50);
+    if (Wire.endTransmission() != 0) {
+      delay(40);
+      continue;
+    }
+    delay(25);
 
-  // Start with all 4 channels stopped
-  Wire.beginTransmission(HIWONDER_I2C_ADDR);
-  Wire.write(HIWONDER_FIXED_SPEED_ADDR);
-  for (int i = 0; i < 4; ++i) {
-    Wire.write(static_cast<uint8_t>(0));
+    // Register 21 (MOTOR_ENCODER_POLARITY) is a SINGLE byte (0 = normal, 1 = inverted)
+    Wire.beginTransmission(HIWONDER_I2C_ADDR);
+    Wire.write(HIWONDER_ENC_POLARITY_ADDR);
+    Wire.write(static_cast<uint8_t>(HIWONDER_ENC_POLARITY_VAL));
+    if (Wire.endTransmission() != 0) {
+      delay(40);
+      continue;
+    }
+    delay(25);
+
+    // Start with all 4 channels stopped
+    Wire.beginTransmission(HIWONDER_I2C_ADDR);
+    Wire.write(HIWONDER_FIXED_SPEED_ADDR);
+    for (int i = 0; i < 4; ++i) {
+      Wire.write(static_cast<uint8_t>(0));
+    }
+    if (Wire.endTransmission() == 0) {
+      return true;
+    }
+    delay(40);
   }
-  return (Wire.endTransmission() == 0);
+  return false;
 }
 
 static void sendWheelCommands(int8_t fl_cmd, int8_t rl_cmd, int8_t fr_cmd, int8_t rr_cmd) {
@@ -250,6 +266,20 @@ static void updateImu(float dt_s) {
 // ============================================================================
 // ToF Sensor (VL53L0X or VL53L1X on I2C 0x29) — Non-blocking Continuous Mode
 // ============================================================================
+static void i2cBusRecover(int sda_pin, int scl_pin) {
+  // Clock out any stuck I2C slave (e.g., VL53L0X interrupted mid-frame by ESP32 reset)
+  pinMode(sda_pin, INPUT_PULLUP);
+  pinMode(scl_pin, OUTPUT);
+  for (int i = 0; i < 10; ++i) {
+    digitalWrite(scl_pin, LOW);
+    delayMicroseconds(10);
+    digitalWrite(scl_pin, HIGH);
+    delayMicroseconds(10);
+  }
+  pinMode(scl_pin, INPUT_PULLUP);
+  delay(5);
+}
+
 static bool initToF() {
 #if TOF_XSHUT_PIN >= 0
   pinMode(TOF_XSHUT_PIN, OUTPUT);
@@ -257,7 +287,9 @@ static bool initToF() {
   delay(10);
 #endif
 
-  tof_sensor.setTimeout(50);
+  // Pololu VL53L0X::init() runs internal SPAD & ref calibration (~80-150 ms);
+  // keep timeout generous (500 ms) during init, then tighten to 50 ms for runtime.
+  tof_sensor.setTimeout(500);
 #if USE_VL53L1X
   if (!tof_sensor.init()) return false;
   tof_sensor.setDistanceMode(VL53L1X::Long);
@@ -279,6 +311,7 @@ static bool initToF() {
   // Back-to-back continuous mode (period=0 avoids timed inter-measurement stalls)
   tof_sensor.startContinuous();
 #endif
+  tof_sensor.setTimeout(50);
   g_last_tof_valid_ms = millis();
   return true;
 }
@@ -499,12 +532,18 @@ void setup() {
   pinMode(ESTOP_HW_PIN, INPUT_PULLUP);
 #endif
 
+  i2cBusRecover(I2C_SDA_PIN, I2C_SCL_PIN);
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
   Wire.setClock(I2C_CLOCK_HZ);
-  Wire.setTimeOut(20);  // Prevent I2C bus hang from locking up control loop
+  Wire.setTimeOut(50);  // Allow STM32 Hiwonder clock stretching at 100 kHz while guarding against hangs
+  delay(150);
 
   g_driver_ok = initHiwonderDriver();
   g_imu_ok    = initImu();
+  // Re-assert bus clock/timeout after Adafruit_MPU6050::begin() before initializing VL53L0X
+  Wire.setClock(I2C_CLOCK_HZ);
+  Wire.setTimeOut(50);
+  delay(20);
   g_tof_ok    = initToF();
 
   // Single diagnostic status line on boot (ignored by ROS bridge parser)
@@ -527,6 +566,18 @@ void loop() {
 
   // Non-blocking ToF polling (~33 Hz)
   updateToF();
+
+  // Auto-recover Hiwonder driver or VL53L0X ToF if powered/reseated after ESP32 boot
+  static uint32_t last_drv_retry_ms = 0;
+  if ((!g_driver_ok || !g_tof_ok) && (millis() - last_drv_retry_ms) > 2000UL) {
+    last_drv_retry_ms = millis();
+    if (!g_driver_ok) {
+      g_driver_ok = initHiwonderDriver();
+    }
+    if (!g_tof_ok) {
+      g_tof_ok = initToF();
+    }
+  }
 
   // Fixed 50 Hz control + telemetry tick
   uint32_t now_us = micros();

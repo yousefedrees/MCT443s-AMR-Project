@@ -212,8 +212,9 @@ cd ~/MCT443s-AMR-Project
 ```
 
 **Built-in Hardware Safety & Workflow:**
+- **Auto DDS / Hotspot Discovery:** Automatically forwards your laptop's `ROS_DOMAIN_ID`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, and `ROS_STATIC_PEERS` (including your laptop IP) into remote Pi SSH sessions — works reliably even on iPhone hotspots that block UDP multicast.
 - **Global Red E-STOP (`SPACE` key):** Latches `/estop = true` immediately to hard-brake all 4 motors.
-- **Zero `/cmd_vel` Conflict:** Bench Teleop creates its `/cmd_vel` publisher only while explicitly armed and destroys it automatically when disarmed or before launching `real.launch.py`.
+- **Zero `/cmd_vel` Conflict:** Bench Teleop creates its `/cmd_vel` publisher only while explicitly armed (with a live `1 sub (CONNECTED)` indicator and optional Latch mode) and destroys it automatically when disarmed or before launching `real.launch.py`.
 - **4 Tabs:** `1. Bench Test + Teleop` · `2. 4-Sensor Calibration` (IMU, 4WD Encoders, ToF + `scp` YAML sync to Pi) · `3. Hall Lighting + BEV` (live compressed Wi-Fi stream + instant `ros2 param set` + save/sync) · `4. Real Track Run` (`real.launch.py` + live FSM + 3-run scorecard).
 - **Step-by-Step Calibration Walkthrough:** See [HW_GUI_CALIBRATION_GUIDE.md](HW_GUI_CALIBRATION_GUIDE.md).
 

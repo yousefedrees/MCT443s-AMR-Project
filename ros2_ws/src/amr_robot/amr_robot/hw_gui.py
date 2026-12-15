@@ -28,6 +28,7 @@ import math
 import os
 import shlex
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -89,6 +90,50 @@ def _find_repo_root() -> str:
         if os.path.isdir(os.path.join(p, 'ros2_ws', 'src', 'amr_robot')):
             return p
     return os.path.expanduser('~/MCT443s-AMR-Project')
+
+
+def _detect_local_ip(remote_host: str = '') -> str:
+    """Best-effort local IPv4 address used to reach the Raspberry Pi (no packets sent)."""
+    host = remote_host.split('@')[-1].strip() if '@' in remote_host else remote_host.strip()
+    targets = [host, '172.20.10.1', '8.8.8.8']
+    for tgt in targets:
+        if not tgt:
+            continue
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((tgt, 80))
+                ip = s.getsockname()[0]
+                if ip and not ip.startswith('127.'):
+                    return ip
+        except Exception:
+            continue
+    return ''
+
+
+def _build_remote_dds_exports(remote_host: str = '') -> str:
+    """Forward laptop ROS 2 DDS env (ROS_DOMAIN_ID + ROS_STATIC_PEERS) to Pi SSH shells."""
+    domain_id = os.environ.get('ROS_DOMAIN_ID', '0').strip() or '0'
+    disc_range = os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE', 'SUBNET').strip() or 'SUBNET'
+    local_ip = _detect_local_ip(remote_host)
+
+    peers: list[str] = []
+    for p in os.environ.get('ROS_STATIC_PEERS', '').split(';'):
+        p = p.strip()
+        if p and p not in peers:
+            peers.append(p)
+    if local_ip and local_ip not in peers:
+        peers.insert(0, local_ip)
+
+    parts = [
+        f'export ROS_DOMAIN_ID={shlex.quote(domain_id)}',
+        f'export ROS_AUTOMATIC_DISCOVERY_RANGE={shlex.quote(disc_range)}',
+    ]
+    if peers:
+        parts.append(f'export ROS_STATIC_PEERS={shlex.quote(";".join(peers))}')
+    rmw = os.environ.get('RMW_IMPLEMENTATION', '').strip()
+    if rmw:
+        parts.append(f'export RMW_IMPLEMENTATION={shlex.quote(rmw)}')
+    return ' && '.join(parts)
 
 
 def _load_yaml(path: str) -> dict:
@@ -243,8 +288,15 @@ class HwRosNode(Node):
 
     def set_teleop_cmd(self, v: float, w: float) -> None:
         with self.lock:
-            self._teleop_v = 0.0 if self._estop_latched else float(v)
-            self._teleop_w = 0.0 if self._estop_latched else float(w)
+            eff_v = 0.0 if self._estop_latched else float(v)
+            eff_w = 0.0 if self._estop_latched else float(w)
+            self._teleop_v = eff_v
+            self._teleop_w = eff_w
+        if self._teleop_pub is not None:
+            msg = Twist()
+            msg.linear.x = eff_v
+            msg.angular.z = eff_w
+            self._teleop_pub.publish(msg)
 
     def publish_estop(self, active: bool) -> None:
         with self.lock:
@@ -424,9 +476,13 @@ class HwRosNode(Node):
                 end_t = self.finish_wall if self.finish_wall is not None else now
                 run_time = max(0.0, end_t - self.move_start_wall)
 
+            teleop_subs = self._teleop_pub.get_subscription_count() if self._teleop_pub is not None else 0
             return {
                 'estop': self._estop_latched,
                 'teleop_armed': self._teleop_pub is not None,
+                'teleop_subs': teleop_subs,
+                'teleop_v': self._teleop_v,
+                'teleop_w': self._teleop_w,
                 'state': self.state,
                 'active_lane': self.active_lane,
                 'run_time': run_time,
@@ -589,6 +645,15 @@ class HardwareStudioWindow(QMainWindow):
         self.ui_timer.timeout.connect(self._refresh_ui)
         self.ui_timer.start(50)
 
+        # Show active laptop DDS config so domain/hotspot mismatches are obvious immediately
+        local_ip = _detect_local_ip()
+        dom = os.environ.get('ROS_DOMAIN_ID', '0')
+        peers = os.environ.get('ROS_STATIC_PEERS', '')
+        self._append_log(
+            f'[DDS] Laptop IP={local_ip or "unknown"} | ROS_DOMAIN_ID={dom} | '
+            f'ROS_STATIC_PEERS={peers or "(multicast)"}'
+        )
+
     def _build_ui(self) -> None:
         root = QWidget()
         self.setCentralWidget(root)
@@ -603,7 +668,7 @@ class HardwareStudioWindow(QMainWindow):
 
         self.cmb_exec = QComboBox()
         self.cmb_exec.addItems(['Remote Pi 4 (SSH)', 'Local USB'])
-        self.txt_pi_host = QLineEdit('pi@raspberrypi.local')
+        self.txt_pi_host = QLineEdit('amr@172.20.10.3')
         self.txt_pi_host.setFixedWidth(185)
         self.txt_pi_host.setPlaceholderText('user@pi-ip')
         self.txt_pi_ws = QLineEdit('~/MCT443s-AMR-Project/ros2_ws')
@@ -693,6 +758,8 @@ class HardwareStudioWindow(QMainWindow):
         self.chk_apply_imu_bench.setChecked(True)
         self.chk_filter_enc_bench = QCheckBox('Run encoder_filter_node alongside bridge')
         self.chk_filter_enc_bench.setChecked(True)
+        self.chk_tof_cal_bench = QCheckBox('Run tof_calib_node (--mode apply) alongside bridge')
+        self.chk_tof_cal_bench.setChecked(True)
         row_b = QHBoxLayout()
         btn_start_br = QPushButton('▶ Start ESP32 Bridge')
         btn_start_br.setObjectName('btnGreen')
@@ -705,6 +772,7 @@ class HardwareStudioWindow(QMainWindow):
         br_f.addRow('Serial Port:', self.txt_serial)
         br_f.addRow(self.chk_apply_imu_bench)
         br_f.addRow(self.chk_filter_enc_bench)
+        br_f.addRow(self.chk_tof_cal_bench)
         br_f.addRow(row_b)
         left.addWidget(gb_br)
 
@@ -715,16 +783,20 @@ class HardwareStudioWindow(QMainWindow):
         self.chk_arm_teleop.toggled.connect(self._on_teleop_arm_toggled)
         tel_l.addWidget(self.chk_arm_teleop)
 
+        self.chk_latch_teleop = QCheckBox('Latch mode (click to keep moving until ■ STOP or SPACE; unchecked = hold button)')
+        self.chk_latch_teleop.setChecked(False)
+        tel_l.addWidget(self.chk_latch_teleop)
+
         spd_row = QHBoxLayout()
         self.spn_tel_v = QDoubleSpinBox()
         self.spn_tel_v.setRange(0.05, 0.50)
         self.spn_tel_v.setSingleStep(0.05)
-        self.spn_tel_v.setValue(0.15)
+        self.spn_tel_v.setValue(0.20)
         self.spn_tel_v.setSuffix(' m/s')
         self.spn_tel_w = QDoubleSpinBox()
         self.spn_tel_w.setRange(0.20, 2.00)
         self.spn_tel_w.setSingleStep(0.10)
-        self.spn_tel_w.setValue(0.60)
+        self.spn_tel_w.setValue(0.80)
         self.spn_tel_w.setSuffix(' rad/s')
         spd_row.addWidget(QLabel('Linear v:'))
         spd_row.addWidget(self.spn_tel_v)
@@ -747,10 +819,14 @@ class HardwareStudioWindow(QMainWindow):
             b.setEnabled(False)
             b.pressed.connect(fn)
             if 'STOP' not in lbl:
-                b.released.connect(lambda: self.ros_node.set_teleop_cmd(0.0, 0.0))
+                b.released.connect(lambda: None if self.chk_latch_teleop.isChecked() else self.ros_node.set_teleop_cmd(0.0, 0.0))
             pad.addWidget(b, r, c)
             self.teleop_btns.append(b)
         tel_l.addLayout(pad)
+
+        self.lbl_teleop_status = QLabel('Teleop: DISARMED')
+        self.lbl_teleop_status.setStyleSheet('color:#94a3b8; font-weight:bold; font-size:8.6pt; padding-top:4px;')
+        tel_l.addWidget(self.lbl_teleop_status)
         left.addWidget(gb_tel)
         left.addStretch()
         lay.addLayout(left, 1)
@@ -1121,7 +1197,8 @@ class HardwareStudioWindow(QMainWindow):
         if is_remote:
             host = self.txt_pi_host.text().strip()
             ws = self.txt_pi_ws.text().strip()
-            remote_sh = f'source /opt/ros/jazzy/setup.bash && source {ws}/install/setup.bash && {ros_cmd}'
+            dds_env = _build_remote_dds_exports(host)
+            remote_sh = f'{dds_env} && source /opt/ros/jazzy/setup.bash && source {ws}/install/setup.bash && {ros_cmd}'
             cmd = ['ssh', '-tt', '-o', 'ConnectTimeout=5', host, f'bash -lc {shlex.quote(remote_sh)}']
         else:
             local_sh = (
@@ -1171,20 +1248,33 @@ class HardwareStudioWindow(QMainWindow):
             threading.Thread(target=_kill, daemon=True).start()
 
     def start_bridge_only(self) -> None:
+        self.ros_node.publish_estop(False)
         port = self.txt_serial.text().strip()
         apply_imu = 'true' if self.chk_apply_imu_bench.isChecked() else 'false'
-        if self.chk_filter_enc_bench.isChecked():
-            cmd = (
-                f'ros2 run amr_robot esp32_bridge_node --ros-args -p serial_port:={port} '
-                f'-p apply_imu_calib:={apply_imu} -p odom_topic:=/wheel/odom_unfiltered & '
-                f'ros2 run amr_robot encoder_filter_node --mode filter '
-                f'--input-topic /wheel/odom_unfiltered --output-topic /wheel/odom_raw'
+        use_enc = self.chk_filter_enc_bench.isChecked()
+        use_tof = self.chk_tof_cal_bench.isChecked()
+
+        odom_arg = ' -p odom_topic:=/wheel/odom_unfiltered' if use_enc else ''
+        bridge_cmd = f'ros2 run amr_robot esp32_bridge_node --ros-args -p serial_port:={port} -p apply_imu_calib:={apply_imu}{odom_arg}'
+
+        is_remote = self.cmb_exec.currentIndex() == 0
+        ws_path = self.txt_pi_ws.text().strip() if is_remote else os.path.join(self.repo_root, 'ros2_ws')
+        tof_yaml = f'{ws_path}/src/amr_robot/config/tof_calib.yaml'
+
+        bg_cmds: list[str] = []
+        if use_enc:
+            bg_cmds.append(
+                'ros2 run amr_robot encoder_filter_node --mode filter '
+                '--input-topic /wheel/odom_unfiltered --output-topic /wheel/odom_raw'
             )
+        if use_tof:
+            bg_cmds.append(f'ros2 run amr_robot tof_calib_node --mode apply --yaml {tof_yaml}')
+
+        if bg_cmds:
+            joined = ' & '.join(bg_cmds)
+            cmd = f"trap 'kill 0' INT TERM EXIT; {joined} & {bridge_cmd}"
         else:
-            cmd = (
-                f'ros2 run amr_robot esp32_bridge_node --ros-args -p serial_port:={port} '
-                f'-p apply_imu_calib:={apply_imu}'
-            )
+            cmd = bridge_cmd
         self._run_shell_cmd(cmd)
 
     def launch_real_autonomy(self) -> None:
@@ -1481,6 +1571,22 @@ class HardwareStudioWindow(QMainWindow):
                 f"color:{'#34d399' if ok else '#64748b'}; font-weight:bold; font-size:8.6pt; border:none;"
             )
 
+        # Tab 1 teleop live status
+        if not s['teleop_armed']:
+            self.lbl_teleop_status.setText('Teleop: DISARMED (check ARM Bench Teleop to enable)')
+            self.lbl_teleop_status.setStyleSheet('color:#94a3b8; font-weight:bold; font-size:8.6pt; padding-top:4px;')
+        elif s['estop']:
+            self.lbl_teleop_status.setText('Teleop: BLOCKED BY E-STOP — click Release E-Stop!')
+            self.lbl_teleop_status.setStyleSheet('color:#f87171; font-weight:bold; font-size:8.6pt; padding-top:4px;')
+        else:
+            subs = s['teleop_subs']
+            c = '#34d399' if subs >= 1 else '#fbbf24'
+            sub_txt = f'{subs} sub (CONNECTED)' if subs >= 1 else '0 subs (waiting for bridge...)'
+            self.lbl_teleop_status.setText(
+                f"Teleop: ARMED [{sub_txt}]  |  CMD v={s['teleop_v']:+.2f} m/s, ω={s['teleop_w']:+.2f} rad/s"
+            )
+            self.lbl_teleop_status.setStyleSheet(f'color:{c}; font-weight:bold; font-size:8.6pt; padding-top:4px;')
+
         # Tab 1 bench cards
         self.bench_cards['odom_v'].setText(f"{s['odom_v']:+.3f} m/s")
         self.bench_cards['odom_w'].setText(f"{s['odom_w']:+.3f} rad/s")
@@ -1488,8 +1594,15 @@ class HardwareStudioWindow(QMainWindow):
         self.bench_cards['odom_xy'].setText(f"({s['odom_x']:.2f}, {s['odom_y']:+.2f}) m")
         self.bench_cards['imu_gz'].setText(f"{s['imu_gz']:+.4f} rad/s")
         self.bench_cards['imu_acc'].setText(f"{s['imu_ax']:+.2f}, {s['imu_ay']:+.2f}, {s['imu_az']:+.2f}")
-        self.bench_cards['tof_raw'].setText(f"{s['tof_raw_m']:.3f} m" if math.isfinite(s['tof_raw_m']) else '-- m')
-        self.bench_cards['tof_cal'].setText(f"{s['tof_cal_m']:.3f} m" if math.isfinite(s['tof_cal_m']) else '-- m')
+        def _fmt_tof(val: float) -> str:
+            if math.isfinite(val):
+                return f'{val:.3f} m'
+            if math.isinf(val):
+                return 'Clear (> 1.2 m)'
+            return '-- m'
+
+        self.bench_cards['tof_raw'].setText(_fmt_tof(s['tof_raw_m']))
+        self.bench_cards['tof_cal'].setText(_fmt_tof(s['tof_cal_m']))
         self.bench_cards['ekf_pose'].setText(f"({s['ekf_x']:.2f}, {s['ekf_y']:+.2f}) m | {math.degrees(s['ekf_yaw']):+.1f}°")
         self.bench_cards['lane_live'].setText(f"e_y={s['e_y']*100:+.1f} cm | {s['conf']*100:.0f}%")
 
@@ -1532,7 +1645,7 @@ class HardwareStudioWindow(QMainWindow):
         self.prog_hw.setValue(cm)
         self.prog_hw.setFormat(f"Track Progress: {s['ekf_x']:.2f} m / 10.00 m ({cm/10.0:.1f}%)")
         lane_txt = 'RIGHT (+1)' if s['active_lane'] >= 0 else 'LEFT (-1)'
-        tof_txt = f"{s['obs_dist_m']:.2f} m" if math.isfinite(s['obs_dist_m']) else '-- m'
+        tof_txt = f"{s['obs_dist_m']:.2f} m" if math.isfinite(s['obs_dist_m']) else ('Clear' if math.isinf(s['obs_dist_m']) else '-- m')
         self.lbl_hw_summary.setText(
             f"Run Time: {s['run_time']:.2f} s  |  Lane: {lane_txt}  |  EKF v: {s['ekf_v']:.2f} m/s  |  ToF: {tof_txt}"
         )
