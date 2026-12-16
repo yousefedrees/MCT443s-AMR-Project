@@ -216,7 +216,12 @@ class GuiTelemetryNode(Node):
         self.spawn_x: float = 0.0
         self.spawn_y: float = 0.0
         self.spawn_yaw: float = 0.0
+        self.ekf_enabled: bool = True
         self.reset_telemetry()
+
+    def set_ekf_enabled(self, enabled: bool) -> None:
+        with self.lock:
+            self.ekf_enabled = bool(enabled)
 
         qos_be = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
@@ -358,16 +363,30 @@ class GuiTelemetryNode(Node):
             self._mark_hz('ekf')
 
     def _raw_cb(self, msg: Odometry) -> None:
-        ox = float(msg.pose.pose.position.x)
-        oy = float(msg.pose.pose.position.y)
+        p = msg.pose.pose.position
+        q = msg.pose.pose.orientation
+        tw = msg.twist.twist
+        ox, oy = float(p.x), float(p.y)
+        oyaw = _quat_to_yaw(q.x, q.y, q.z, q.w)
         with self.lock:
-            wx, wy, _ = self._odom_to_world(ox, oy)
+            wx, wy, wyaw = self._odom_to_world(ox, oy, oyaw)
             self.raw_x = wx
             self.raw_y = wy
             if not self.raw_path or math.hypot(wx - self.raw_path[-1][0], wy - self.raw_path[-1][1]) >= 0.03:
                 self.raw_path.append((wx, wy))
                 if len(self.raw_path) > 1500:
                     self.raw_path.pop(0)
+            if not self.ekf_enabled:
+                self.ekf_x = wx
+                self.ekf_y = wy
+                self.ekf_yaw = wyaw
+                self.ekf_v = float(tw.linear.x)
+                self.ekf_w = float(tw.angular.z)
+                if not self.ekf_path or math.hypot(wx - self.ekf_path[-1][0], wy - self.ekf_path[-1][1]) >= 0.03:
+                    self.ekf_path.append((wx, wy))
+                    if len(self.ekf_path) > 1500:
+                        self.ekf_path.pop(0)
+                self._mark_hz('ekf')
 
     def _cmd_cb(self, msg: Twist) -> None:
         with self.lock:
@@ -1051,6 +1070,7 @@ class SimControlCenter(QMainWindow):
         ]
 
         self.ros_node.set_spawn_origin(self.spn_x.value(), self.spn_y.value(), yaw_rad)
+        self.ros_node.set_ekf_enabled(self.chk_ekf.isChecked())
         self.ros_node.reset_telemetry()
         world_name = 'task1_lane_world' if self.active_task == '1' else (
             'task2_obstacles_world' if self.active_task == '2' else 'empty_world'

@@ -24,6 +24,11 @@ def generate_launch_description() -> LaunchDescription:
     obstacle_clear_dist_m = ParameterValue(
         LaunchConfiguration('obstacle_clear_dist_m'), value_type=float
     )
+    odom_topic = PythonExpression([
+        "'/odometry/filtered' if '",
+        enable_ekf,
+        "'.strip().lower() == 'true' else '/wheel/odom_raw'",
+    ])
 
     lane_vision_config = os.path.join(pkg_share, 'config', 'lane_vision.yaml')
     ekf_config = os.path.join(pkg_share, 'config', 'ekf.yaml')
@@ -103,6 +108,7 @@ def generate_launch_description() -> LaunchDescription:
                 {
                     'use_sim_time': use_sim_time,
                     'enable_lane_switch': enable_lane_switch,
+                    'odom_topic': odom_topic,
                 },
             ],
             output='screen',
@@ -112,7 +118,7 @@ def generate_launch_description() -> LaunchDescription:
             executable='env_viz_node',
             name='env_viz_node',
             condition=IfCondition(enable_viz),
-            parameters=[{'use_sim_time': use_sim_time}],
+            parameters=[{'use_sim_time': use_sim_time, 'odom_topic': odom_topic}],
             output='screen',
         ),
     ])

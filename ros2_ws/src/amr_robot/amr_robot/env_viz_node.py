@@ -39,7 +39,9 @@ class EnvVizNode(Node):
         self.declare_parameter('path_min_step_m', 0.03)
         self.declare_parameter('max_path_poses', 1500)
         self.declare_parameter('publish_rate_hz', 10.0)
+        self.declare_parameter('odom_topic', '/odometry/filtered')
 
+        self.odom_topic = str(self.get_parameter('odom_topic').value)
         self.lane_width_m = float(self.get_parameter('lane_width_m').value)
         self.bev_x_min_m = float(self.get_parameter('bev_x_min_m').value)
         self.bev_x_max_m = float(self.get_parameter('bev_x_max_m').value)
@@ -63,7 +65,7 @@ class EnvVizNode(Node):
         self._raw_path.header.frame_id = 'odom'
         self._last_raw_xy: Optional[tuple[float, float]] = None
 
-        self.create_subscription(Odometry, '/odometry/filtered', self._ekf_cb, 10)
+        self.create_subscription(Odometry, self.odom_topic, self._ekf_cb, 10)
         self.create_subscription(Odometry, '/wheel/odom_raw', self._raw_odom_cb, 10)
         self.create_subscription(LaneState, '/perception/lane_state', self._lane_cb, 10)
         self.create_subscription(ObstacleState, '/perception/obstacle_state', self._obs_cb, 10)
