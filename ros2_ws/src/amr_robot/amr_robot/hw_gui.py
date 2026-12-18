@@ -74,11 +74,23 @@ from rclpy._rclpy_pybind11 import RCLError
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import CompressedImage, Image, Imu, Range
+from sensor_msgs.msg import CompressedImage, Image, Imu, JointState, Range
 from std_msgs.msg import Bool, Int8, String
 import yaml
 
 from amr_interfaces.msg import LaneState, ObstacleState
+
+
+# Confirmed final hardware motor channel mapping (front = camera-facing direction):
+#   M1 = Rear Left (RL)  | M2 = Rear Right (RR)
+#   M3 = Front Left (FL) | M4 = Front Right (FR)
+#   LEFT = M1 & M3 | RIGHT = M2 & M4 | FRONT = M3 & M4 | REAR = M1 & M2
+MOTOR_CHANNEL_LABELS = (
+    (1, 'rear_left_wheel_joint', 'M1 · RL (Rear-Left)'),
+    (2, 'rear_right_wheel_joint', 'M2 · RR (Rear-Right)'),
+    (3, 'front_left_wheel_joint', 'M3 · FL (Front-Left)'),
+    (4, 'front_right_wheel_joint', 'M4 · FR (Front-Right)'),
+)
 
 
 def _quat_to_yaw(x: float, y: float, z: float, w: float) -> float:
@@ -190,10 +202,12 @@ class HwRosNode(Node):
             depth=2,
         )
         self.estop_pub = self.create_publisher(Bool, '/estop', 10)
+        self.motor_test_pub = self.create_publisher(String, '/motor_test', 10)
 
         self.create_subscription(Odometry, '/wheel/odom_raw', self._raw_odom_cb, 10)
         self.create_subscription(Odometry, '/wheel/odom_unfiltered', self._unfilt_odom_cb, 10)
         self.create_subscription(Odometry, '/odometry/filtered', self._ekf_cb, 10)
+        self.create_subscription(JointState, '/joint_states', self._joint_state_cb, 10)
         self.create_subscription(Imu, '/imu/data_raw', self._imu_cb, qos_be)
         self.create_subscription(Range, '/tof/range_raw', self._tof_raw_cb, qos_be)
         self.create_subscription(Range, '/tof/range', self._tof_cal_cb, qos_be)
@@ -221,6 +235,8 @@ class HwRosNode(Node):
             self.odom_y: float = 0.0
             self.unfilt_v: float = 0.0
             self.unfilt_w: float = 0.0
+            self.wheel_pos_rad: dict[str, float] = {j: 0.0 for _, j, _ in MOTOR_CHANNEL_LABELS}
+            self.wheel_vel_radps: dict[str, float] = {j: 0.0 for _, j, _ in MOTOR_CHANNEL_LABELS}
 
             self.ekf_x: float = 0.0
             self.ekf_y: float = 0.0
@@ -307,8 +323,20 @@ class HwRosNode(Node):
         msg = Bool()
         msg.data = bool(active)
         self.estop_pub.publish(msg)
+        if active:
+            stop_m = String()
+            stop_m.data = 'STOP'
+            self.motor_test_pub.publish(stop_m)
         if active and self._teleop_pub is not None:
             self._teleop_pub.publish(Twist())
+
+    def send_motor_test_pulse(self, channel: int, cmd: int, duration_ms: int = 600, apply_sign: bool = True) -> None:
+        with self.lock:
+            if self._estop_latched:
+                return
+        msg = String()
+        msg.data = f'{int(channel)},{int(cmd)},{int(duration_ms)},{1 if apply_sign else 0}'
+        self.motor_test_pub.publish(msg)
 
     def _teleop_timer(self) -> None:
         if self._teleop_pub is None:
@@ -367,6 +395,15 @@ class HwRosNode(Node):
         with self.lock:
             self.unfilt_v = float(msg.twist.twist.linear.x)
             self.unfilt_w = float(msg.twist.twist.angular.z)
+
+    def _joint_state_cb(self, msg: JointState) -> None:
+        with self.lock:
+            for idx, name in enumerate(msg.name):
+                if name in self.wheel_pos_rad:
+                    if idx < len(msg.position):
+                        self.wheel_pos_rad[name] = float(msg.position[idx])
+                    if idx < len(msg.velocity):
+                        self.wheel_vel_radps[name] = float(msg.velocity[idx])
 
     def _ekf_cb(self, msg: Odometry) -> None:
         p = msg.pose.pose.position
@@ -492,6 +529,8 @@ class HwRosNode(Node):
                 'odom_v': self.odom_v, 'odom_w': self.odom_w,
                 'odom_x': self.odom_x, 'odom_y': self.odom_y,
                 'unfilt_v': self.unfilt_v, 'unfilt_w': self.unfilt_w,
+                'wheel_pos_rad': dict(self.wheel_pos_rad),
+                'wheel_vel_radps': dict(self.wheel_vel_radps),
                 'ekf_x': self.ekf_x, 'ekf_y': self.ekf_y, 'ekf_yaw': self.ekf_yaw,
                 'ekf_v': self.ekf_v, 'ekf_w': self.ekf_w,
                 'imu_gz': self.imu_gz, 'imu_ax': self.imu_ax, 'imu_ay': self.imu_ay, 'imu_az': self.imu_az,
@@ -828,6 +867,39 @@ class HardwareStudioWindow(QMainWindow):
         self.lbl_teleop_status.setStyleSheet('color:#94a3b8; font-weight:bold; font-size:8.6pt; padding-top:4px;')
         tel_l.addWidget(self.lbl_teleop_status)
         left.addWidget(gb_tel)
+
+        # Individual Motor Channel Diagnostics (M1=RL, M2=RR, M3=FL, M4=FR)
+        gb_mtest = QGroupBox('Individual Motor Bench Diagnostics (Front = Camera: FL=M3, FR=M4 | Rear: RL=M1, RR=M2)')
+        mt_l = QVBoxLayout(gb_mtest)
+        lbl_map = QLabel('LEFT = M1 (RL) + M3 (FL)  |  RIGHT = M2 (RR) + M4 (FR)  ·  Safe 600 ms low-speed pulse (wheels lifted!)')
+        lbl_map.setStyleSheet('color:#93c5fd; font-size:8.2pt;')
+        mt_l.addWidget(lbl_map)
+        mt_grid = QGridLayout()
+        self.mtest_btns: list[QPushButton] = []
+        # Visual 2x2 physical chassis layout (Top=Front/Camera: M3 FL, M4 FR; Bottom=Rear: M1 RL, M2 RR)
+        layout_slots = [
+            (0, 0, 3, 'M3 · FL (Front-Left)'),
+            (0, 1, 4, 'M4 · FR (Front-Right)'),
+            (1, 0, 1, 'M1 · RL (Rear-Left)'),
+            (1, 1, 2, 'M2 · RR (Rear-Right)'),
+        ]
+        for r, c, ch, title in layout_slots:
+            cell = QHBoxLayout()
+            lbl = QLabel(title)
+            lbl.setStyleSheet('font-weight:bold; font-size:8.4pt;')
+            b_fwd = QPushButton('+Fwd')
+            b_rev = QPushButton('-Rev')
+            b_fwd.setEnabled(False)
+            b_rev.setEnabled(False)
+            b_fwd.clicked.connect(lambda _checked=False, ch_num=ch: self._trigger_motor_pulse(ch_num, +16))
+            b_rev.clicked.connect(lambda _checked=False, ch_num=ch: self._trigger_motor_pulse(ch_num, -16))
+            self.mtest_btns.extend([b_fwd, b_rev])
+            cell.addWidget(lbl, 1)
+            cell.addWidget(b_fwd)
+            cell.addWidget(b_rev)
+            mt_grid.addLayout(cell, r, c)
+        mt_l.addLayout(mt_grid)
+        left.addWidget(gb_mtest)
         left.addStretch()
         lay.addLayout(left, 1)
 
@@ -838,6 +910,8 @@ class HardwareStudioWindow(QMainWindow):
         for idx, (k, title) in enumerate([
             ('odom_v', 'Wheel Filtered vx'), ('odom_w', 'Wheel Filtered ωz'),
             ('unfilt_v', 'Unfiltered vx'), ('odom_xy', 'Wheel Odom (x, y)'),
+            ('m3_fl', 'M3 · FL (Front-Left) Joint'), ('m4_fr', 'M4 · FR (Front-Right) Joint'),
+            ('m1_rl', 'M1 · RL (Rear-Left) Joint'), ('m2_rr', 'M2 · RR (Rear-Right) Joint'),
             ('imu_gz', 'IMU Gyro gz (+CCW)'), ('imu_acc', 'IMU Accel (ax, ay, az)'),
             ('tof_raw', 'ToF Raw (/tof/range_raw)'), ('tof_cal', 'ToF Calibrated (/tof/range)'),
             ('ekf_pose', 'EKF Pose (x, y, ψ)'), ('lane_live', 'Camera Lane (e_y, conf)'),
@@ -1170,7 +1244,15 @@ class HardwareStudioWindow(QMainWindow):
         self.ros_node.set_teleop_armed(armed)
         for b in self.teleop_btns:
             b.setEnabled(armed)
-        self._append_log('[Teleop] ' + ('ARMED (/cmd_vel active — lift wheels!)' if armed else 'DISARMED (/cmd_vel released)'))
+        for b in self.mtest_btns:
+            b.setEnabled(armed)
+        self._append_log('[Teleop] ' + ('ARMED (/cmd_vel + bench motor test active — lift wheels!)' if armed else 'DISARMED (/cmd_vel released)'))
+
+    def _trigger_motor_pulse(self, channel: int, cmd: int) -> None:
+        if not self.chk_arm_teleop.isChecked():
+            return
+        self.ros_node.send_motor_test_pulse(channel, cmd, duration_ms=600, apply_sign=True)
+        self._append_log(f'[Motor Test] M{channel} pulse cmd={cmd:+d} for 600 ms (signed)')
 
     def trigger_estop(self) -> None:
         self.ros_node.publish_estop(True)
@@ -1441,12 +1523,15 @@ class HardwareStudioWindow(QMainWindow):
         doc = _load_yaml(yaml_path)
         ec = doc.setdefault('encoder_calibration', {})
         nom_r = float(ec.get('nominal_wheel_radius_m') or 0.0420)
-        eff_r = round(nom_r * (true_d / meas), 6)
+        prev_rl = ec.get('effective_wheel_radius_left_m')
+        prev_rr = ec.get('effective_wheel_radius_right_m')
+        active_r = 0.5 * (float(prev_rl) + float(prev_rr)) if (prev_rl and prev_rr) else nom_r
+        eff_r = round(active_r * (true_d / meas), 6)
         ec['effective_wheel_radius_left_m'] = eff_r
         ec['effective_wheel_radius_right_m'] = eff_r
         doc['status'] = 'CALIBRATED_STRAIGHT'
         _save_yaml(yaml_path, doc)
-        msg = f'Measured {meas:.4f} m vs {true_d:.3f} m -> Saved effective_wheel_radius={eff_r:.6f} m'
+        msg = f'Measured {meas:.4f} m vs {true_d:.3f} m (active_r={active_r:.5f}) -> Saved effective_wheel_radius={eff_r:.6f} m'
         self.lbl_enc_res.setText(msg)
         self._append_log('[Encoder Calib] ' + msg)
 
@@ -1475,18 +1560,20 @@ class HardwareStudioWindow(QMainWindow):
             self.lbl_enc_res.setText('Error: measured encoder rotation near zero.')
             return
         true_rad = math.radians(self.spn_enc_deg.value())
-        eb = abs(odom_yaw / true_rad)
+        ratio = abs(odom_yaw / true_rad)
         yaml_path = os.path.join(self.cfg_dir, 'encoder_calib.yaml')
         doc = _load_yaml(yaml_path)
         ec = doc.setdefault('encoder_calibration', {})
         nom_b = float(ec.get('nominal_wheel_separation_m') or 0.2570)
-        eff_b = round(nom_b * eb, 6)
+        active_b = float(ec['effective_wheel_separation_m']) if ec.get('effective_wheel_separation_m') else nom_b
+        eff_b = round(active_b * ratio, 6)
+        eb = eff_b / nom_b
         ec['effective_wheel_separation_m'] = eff_b
         ec['track_width_scale_Eb'] = round(eb, 6)
         doc['status'] = 'CALIBRATED'
         _save_yaml(yaml_path, doc)
         msg = (
-            f'Odom={math.degrees(odom_yaw):+.1f}°, IMU={math.degrees(imu_yaw):+.1f}° -> '
+            f'Odom={math.degrees(odom_yaw):+.1f}°, IMU={math.degrees(imu_yaw):+.1f}° (active_b={active_b:.5f}) -> '
             f'Saved b_eff={eff_b:.5f} m (Eb={eb:.4f})'
         )
         self.lbl_enc_res.setText(msg)
@@ -1592,6 +1679,17 @@ class HardwareStudioWindow(QMainWindow):
         self.bench_cards['odom_w'].setText(f"{s['odom_w']:+.3f} rad/s")
         self.bench_cards['unfilt_v'].setText(f"{s['unfilt_v']:+.3f} m/s")
         self.bench_cards['odom_xy'].setText(f"({s['odom_x']:.2f}, {s['odom_y']:+.2f}) m")
+        wp = s['wheel_pos_rad']
+        wv = s['wheel_vel_radps']
+        for card_k, jname in [
+            ('m1_rl', 'rear_left_wheel_joint'),
+            ('m2_rr', 'rear_right_wheel_joint'),
+            ('m3_fl', 'front_left_wheel_joint'),
+            ('m4_fr', 'front_right_wheel_joint'),
+        ]:
+            v_rad = wv.get(jname, 0.0)
+            rev = wp.get(jname, 0.0) / (2.0 * math.pi)
+            self.bench_cards[card_k].setText(f"{v_rad * 0.042:+.3f} m/s ({rev:+.2f} rev)")
         self.bench_cards['imu_gz'].setText(f"{s['imu_gz']:+.4f} rad/s")
         self.bench_cards['imu_acc'].setText(f"{s['imu_ax']:+.2f}, {s['imu_ay']:+.2f}, {s['imu_az']:+.2f}")
         def _fmt_tof(val: float) -> str:

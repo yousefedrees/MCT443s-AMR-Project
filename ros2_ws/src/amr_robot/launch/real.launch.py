@@ -22,6 +22,8 @@ def generate_launch_description() -> LaunchDescription:
     mode = LaunchConfiguration('mode')
     enable_ekf = LaunchConfiguration('enable_ekf')
     enable_lane_switch = LaunchConfiguration('enable_lane_switch')
+    target_distance_m = LaunchConfiguration('target_distance_m')
+    active_lane = LaunchConfiguration('active_lane')
     enable_camera = LaunchConfiguration('enable_camera')
     camera_tilt_deg = LaunchConfiguration('camera_tilt_deg')
     camera_width = ParameterValue(LaunchConfiguration('camera_width'), value_type=int)
@@ -39,8 +41,37 @@ def generate_launch_description() -> LaunchDescription:
     obstacle_clear_dist_m = LaunchConfiguration('obstacle_clear_dist_m')
 
     bridge_odom_topic = PythonExpression([
-        "'/wheel/odom_unfiltered' if '", enable_encoder_filter, "'.strip().lower() == 'true' else '/wheel/odom_raw'"
+        "'/wheel/odom_unfiltered' if '",
+        enable_encoder_filter,
+        "'.strip().lower() in ('true', '1') else '/wheel/odom_raw'",
     ])
+    bridge_tof_topic = PythonExpression([
+        "'/tof/range_raw' if '",
+        enable_tof_calib,
+        "'.strip().lower() in ('true', '1') else '/tof/range'",
+    ])
+    # Single TF authority for odom -> base_footprint:
+    #   enable_ekf=true                            -> ekf_filter_node owns TF
+    #   enable_ekf=false, enable_encoder_filter=true  -> encoder_filter_node owns TF
+    #   enable_ekf=false, enable_encoder_filter=false -> esp32_bridge_node owns TF
+    encoder_filter_publish_tf = ParameterValue(
+        PythonExpression([
+            "'false' if '",
+            enable_ekf,
+            "'.strip().lower() in ('true', '1') else 'true'",
+        ]),
+        value_type=bool,
+    )
+    bridge_publish_tf = ParameterValue(
+        PythonExpression([
+            "'true' if ('",
+            enable_ekf,
+            "'.strip().lower() not in ('true', '1') and '",
+            enable_encoder_filter,
+            "'.strip().lower() not in ('true', '1')) else 'false'",
+        ]),
+        value_type=bool,
+    )
 
     robot_description = ParameterValue(
         Command(['xacro ', xacro_file, ' camera_tilt_deg:=', camera_tilt_deg]),
@@ -62,6 +93,16 @@ def generate_launch_description() -> LaunchDescription:
             'enable_lane_switch',
             default_value='false',
             description='Enable Task 2 autonomous sensor-triggered lane switching',
+        ),
+        DeclareLaunchArgument(
+            'target_distance_m',
+            default_value='10.02',
+            description='Course finish distance [m] (e.g., 10.02 competition, 8.00 practice track)',
+        ),
+        DeclareLaunchArgument(
+            'active_lane',
+            default_value='0',
+            description='Initial starting lane (0 = auto-detect in Task 2, +1 = Right lane, -1 = Left lane)',
         ),
         DeclareLaunchArgument(
             'enable_camera',
@@ -157,6 +198,8 @@ def generate_launch_description() -> LaunchDescription:
                 'baud_rate': baud_rate,
                 'apply_imu_calib': apply_imu_calib,
                 'odom_topic': bridge_odom_topic,
+                'tof_topic': bridge_tof_topic,
+                'publish_tf': bridge_publish_tf,
             }],
             output='screen',
         ),
@@ -165,6 +208,7 @@ def generate_launch_description() -> LaunchDescription:
             executable='encoder_filter_node',
             name='encoder_filter_node',
             condition=IfCondition(enable_encoder_filter),
+            parameters=[{'publish_tf': encoder_filter_publish_tf}],
             arguments=[
                 '--mode', 'filter',
                 '--input-topic', '/wheel/odom_unfiltered',
@@ -208,6 +252,8 @@ def generate_launch_description() -> LaunchDescription:
                 'use_sim_time': 'false',
                 'enable_ekf': enable_ekf,
                 'enable_lane_switch': enable_lane_switch,
+                'target_distance_m': target_distance_m,
+                'active_lane': active_lane,
                 'obstacle_detect_dist_m': obstacle_detect_dist_m,
                 'obstacle_clear_dist_m': obstacle_clear_dist_m,
             }.items(),

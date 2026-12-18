@@ -1,4 +1,4 @@
-status: CALIBRATED_GYRO_STATIONARY
+status: CALIBRATED_GYRO_360
 accel_scale:
 - 1.0
 - 0.0
@@ -17,7 +17,7 @@ gyro_bias:
 - -0.0205023
 - 0.01172938
 - -0.05998492
-gyro_z_scale: 1.02172
+gyro_z_scale: 1.00076
 angular_velocity_covariance_diag:
 - 2.521e-07
 - 2.117e-07
@@ -26,4 +26,4 @@ linear_acceleration_covariance_diag:
 - 0.0001122444
 - 0.0001006856
 - 0.0002552207
-calibrated_at_utc: '2026-12-08T04:31:36.431491+00:00'
+calibrated_at_utc: '2026-12-17T22:29:00+00:00'

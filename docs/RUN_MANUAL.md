@@ -35,7 +35,7 @@ source install/setup.bash
 ```
 *(Because `--symlink-install` is used, edits to Python nodes, launch files, and YAML configs take effect immediately without rebuilding. Rebuild only when adding new files, new entry points, or editing `.msg` files.)*
 
-### 1.3 Run Automated Unit & Regression Tests (`8/8` Tests)
+### 1.3 Run Automated Unit & Regression Tests (`23` `amr_robot` + `amr_sim` Tests)
 ```bash
 cd ~/MCT443s-AMR-Project/ros2_ws
 source install/setup.bash
@@ -231,9 +231,11 @@ source install/setup.bash
 
 | Argument | Default | Description |
 |---|---:|---|
-| `mode` | `safe` | `safe` (`0.35 m/s`) or `fast` (`0.95 m/s`) — always test `safe` first! |
+| `mode` | `safe` | `safe` (`0.55 m/s` hw-tuned) or `fast` (`0.74 / 0.58 m/s` hw-validated) — always test `safe` first! |
 | `enable_ekf` | `true` | Launch `ekf_filter_node` |
-| `enable_lane_switch` | `false` | `false` = Task 1 (E-stop on obstacle); `true` = Task 2 (lane switching) |
+| `enable_lane_switch` | `false` | `false` = Task 1 (E-stop on obstacle, 1-lane `bev_y_half=0.36`); `true` = Task 2 (2-lane `bev_y_half=0.42`) |
+| `target_distance_m` | `10.02` | Course finish distance `[m]` (`10.02` competition track, `8.00` practice track) |
+| `active_lane` | `0` | Starting lane: `0` = auto-detect from 3-tape BEV in Task 2 (resolves to `+1` in Task 1); `+1` = Right; `-1` = Left |
 | `enable_camera` | `true` | Launch `camera_ros` OV5647 CSI driver (`320×240 @ 30 FPS`) |
 | `camera_tilt_deg` | `30.0` | Physical downward camera angle `[deg]` |
 | `serial_port` | `/dev/ttyUSB0` | ESP32 USB-UART device (auto-falls back to `/dev/ttyUSB1`, `/dev/ttyACM0`) |
@@ -241,16 +243,24 @@ source install/setup.bash
 | `apply_imu_calib` | `true` | Apply `imu_calib.yaml` in `esp32_bridge_node` (`false` during raw IMU calibration) |
 | `enable_tof_calib` | `true` | Run `tof_calib_node --mode apply` (`/tof/range_raw -> /tof/range`) |
 | `enable_encoder_filter` | `true` | Run `encoder_filter_node --mode filter` (`/wheel/odom_unfiltered -> /wheel/odom_raw`) |
-| `obstacle_detect_dist_m` | `0.60` | ToF trigger threshold (`0.60` Task 1, `0.80–0.85` Task 2 on VL53L0X) |
-| `obstacle_clear_dist_m` | `0.80` | ToF clear hysteresis threshold (`0.80` Task 1, `0.95–1.00` Task 2) |
+| `obstacle_detect_dist_m` | `0.60` | ToF trigger threshold (`0.60` Task 1, `1.08` Task 2 fast mode) |
+| `obstacle_clear_dist_m` | `0.80` | ToF clear hysteresis threshold (`0.80` Task 1, `1.28` Task 2 fast mode) |
 
 ```bash
+source /opt/ros/jazzy/setup.bash
+source ~/camera_ws/install/setup.bash
 ws_amr
-# Task 1 (Safe Mode)
-ros2 launch amr_robot real.launch.py mode:=safe
 
-# Task 2 (Safe Mode with Sensor-Triggered Lane Switching)
-ros2 launch amr_robot real.launch.py mode:=safe enable_lane_switch:=true obstacle_detect_dist_m:=0.85 obstacle_clear_dist_m:=1.00
+# Task 1 (Safe Mode / Fast Mode)
+ros2 launch amr_robot real.launch.py mode:=safe
+ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=false target_distance_m:=10.02
+
+# Task 2 — Hardware-Validated Fast Mode (auto-detects R/L starting lane when all 3 tapes are visible)
+ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true \
+  target_distance_m:=10.02 active_lane:=0 \
+  obstacle_detect_dist_m:=1.08 obstacle_clear_dist_m:=1.28
+
+# Explicit starting-lane override (Right: active_lane:=1, Left: active_lane:=-1)
 
 # Trigger Software Emergency Stop anytime from another terminal
 ros2 topic pub --once /estop std_msgs/msg/Bool "{data: true}"
