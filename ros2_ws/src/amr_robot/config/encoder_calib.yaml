@@ -1,21 +1,26 @@
-# Physical Wheel Encoder & 4WD Skid-Steer Kinematic Calibration (Hardware Calibration: PENDING)
-# Nominal dimensions match urdf/properties.xacro; effective physical values MUST be measured on the
-# assembled robot via ticks/rev verification, straight-line travel, and UMBmark CW/CCW rotation tests.
+# Physical Wheel Encoder & 4WD Skid-Steer Kinematic Calibration (Hardware Calibration: COMPLETE)
+# Nominal dimensions match urdf/properties.xacro; effective physical values measured on the
+# assembled 4WD robot via 2.00 m straight-line drive (r_eff) and rolling-arc vs IMU (b_eff).
+#
+# Confirmed Final Motor & Encoder Channel Mapping (front = camera-facing direction):
+#   M1 (idx 0) = Rear Left  (RL) | M2 (idx 1) = Rear Right (RR)
+#   M3 (idx 2) = Front Left (FL) | M4 (idx 3) = Front Right (FR)
+#   LEFT = M1 & M3  |  RIGHT = M2 & M4  |  FRONT = M3 & M4  |  REAR = M1 & M2
 
-status: "PENDING_PHYSICAL_HARDWARE"
+status: "CALIBRATED_PHYSICAL_HARDWARE"
 
 encoder_calibration:
   # Nominal CAD values (from urdf/properties.xacro — 4WD 84 mm loaded OD, 30 mm couplers)
   nominal_wheel_radius_m: 0.0420
   nominal_wheel_separation_m: 0.2570
 
-  # Physical measurements (PENDING hardware assembly)
-  ticks_per_rev_left: null          # Quadrature x4 PCNT ticks per full wheel revolution
-  ticks_per_rev_right: null
-  effective_wheel_radius_left_m: null
-  effective_wheel_radius_right_m: null
-  effective_wheel_separation_m: null  # Calibrated via UMBmark / CW+CCW 360 deg turns
+  # Physical measurements (2026-12-17: refined on 8.15 m physical run + rolling-arc vs calibrated IMU)
+  ticks_per_rev_left: 1500.0
+  ticks_per_rev_right: 1500.0
+  effective_wheel_radius_left_m: 0.042322
+  effective_wheel_radius_right_m: 0.042342
+  effective_wheel_separation_m: 0.4289  # Rolling 4WD skid-steer effective track width (vs IMU)
 
-  # Derived correction ratios (1.0 = nominal until calibrated)
-  left_right_diameter_ratio_Ed: null  # D_R / D_L from UMBmark
-  track_width_scale_Eb: null          # b_actual / b_nominal from UMBmark
+  # Derived correction ratios
+  left_right_diameter_ratio_Ed: 1.00047  # D_R / D_L from straight drive (R/L revs = 0.99952)
+  track_width_scale_Eb: 1.6688           # b_eff / b_nominal (4WD lateral tire scrub factor)

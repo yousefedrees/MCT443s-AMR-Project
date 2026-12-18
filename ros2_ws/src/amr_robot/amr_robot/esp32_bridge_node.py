@@ -8,16 +8,25 @@ over 230400-baud USB-UART using newline-delimited CSV packets with NMEA-style
         CMD,<v_mps>,<w_radps>,<estop_flag>*<XX>
 
     ESP32 -> RPi 4 (50 Hz):
-        TEL,<t_ms>,<vL>,<vR>,<ticksL>,<ticksR>,<yaw>,<gz>,<ax>,<tof_mm>[,<ay>,<az>,<gx>,<gy>]*<XX>
+        TEL,<t_ms>,<vL>,<vR>,<ticksL>,<ticksR>,<yaw>,<gz>,<ax>,<tof_mm>[,<ay>,<az>,<gx>,<gy>[,<tM1>,<tM2>,<tM3>,<tM4>,<vM1>,<vM2>,<vM3>,<vM4>]]*<XX>
+
+Confirmed Final Hardware Motor Channel Mapping (front = camera-facing direction):
+    M1 (idx 0) = Rear Left  (RL) -> rear_left_wheel_joint
+    M2 (idx 1) = Rear Right (RR) -> rear_right_wheel_joint
+    M3 (idx 2) = Front Left (FL) -> front_left_wheel_joint
+    M4 (idx 3) = Front Right (FR) -> front_right_wheel_joint
+    LEFT = M1 & M3 | RIGHT = M2 & M4 | FRONT = M3 & M4 | REAR = M1 & M2
 
 Subscribed Topics:
-    /cmd_vel  (geometry_msgs/msg/Twist)  Velocity commands from control_node
-    /estop    (std_msgs/msg/Bool)        Optional software emergency stop latch
+    /cmd_vel     (geometry_msgs/msg/Twist)  Velocity commands from control_node
+    /estop       (std_msgs/msg/Bool)        Optional software emergency stop latch
+    /motor_test  (std_msgs/msg/String)      Bounded single-motor bench test ("<ch>,<cmd>,<dur_ms>[,<apply_sign>]" or "STOP")
 
 Published Topics (RELIABLE depth-10 — compatible with RELIABLE & BEST_EFFORT subs):
-    /wheel/odom_raw  (nav_msgs/msg/Odometry)  4WD skid-steer wheel odometry (no TF; EKF owns odom->base_footprint)
-    /imu/data_raw    (sensor_msgs/msg/Imu)    6-DOF IMU stream in imu_link (optional imu_calib.yaml correction)
-    /tof/range_raw   (sensor_msgs/msg/Range)  Raw 1D VL53L0X ToF distance in tof_link (REP-117; calibrated by tof_calib_node)
+    /wheel/odom_raw  (nav_msgs/msg/Odometry)      4WD skid-steer wheel odometry (no TF; EKF owns odom->base_footprint)
+    /joint_states    (sensor_msgs/msg/JointState) Per-wheel joint positions & velocities (RL, RR, FL, FR)
+    /imu/data_raw    (sensor_msgs/msg/Imu)        6-DOF IMU stream in imu_link (optional imu_calib.yaml correction)
+    /tof/range_raw   (sensor_msgs/msg/Range)      Raw 1D VL53L0X ToF distance in tof_link (REP-117; calibrated by tof_calib_node)
 """
 
 from dataclasses import dataclass
@@ -28,20 +37,47 @@ import time
 from typing import Optional
 
 from ament_index_python.packages import get_package_share_directory
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import TransformStamped, Twist
 from nav_msgs.msg import Odometry
 import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import Imu, Range
+from sensor_msgs.msg import Imu, JointState, Range
 import serial
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
+from tf2_ros import TransformBroadcaster
 import yaml
 
 
 # ---------------------------------------------------------------------------
-# Pure Serial Protocol Helpers (independently unit-testable)
+# Confirmed Final Hardware Channel Mapping (Single Source of Truth)
+# ---------------------------------------------------------------------------
+# Front is defined as the camera-facing direction (+X in ROS REP-103):
+#   M1 (idx 0) = Rear Left  (RL)
+#   M2 (idx 1) = Rear Right (RR)
+#   M3 (idx 2) = Front Left (FL)
+#   M4 (idx 3) = Front Right (FR)
+MOTOR_CHANNEL_RL = 0  # M1
+MOTOR_CHANNEL_RR = 1  # M2
+MOTOR_CHANNEL_FL = 2  # M3
+MOTOR_CHANNEL_FR = 3  # M4
+LEFT_MOTOR_CHANNELS = (MOTOR_CHANNEL_RL, MOTOR_CHANNEL_FL)   # M1, M3
+RIGHT_MOTOR_CHANNELS = (MOTOR_CHANNEL_RR, MOTOR_CHANNEL_FR)  # M2, M4
+FRONT_MOTOR_CHANNELS = (MOTOR_CHANNEL_FL, MOTOR_CHANNEL_FR)  # M3, M4
+REAR_MOTOR_CHANNELS = (MOTOR_CHANNEL_RL, MOTOR_CHANNEL_RR)   # M1, M2
+WHEEL_JOINT_NAMES = (
+    'rear_left_wheel_joint',    # M1 (RL)
+    'rear_right_wheel_joint',   # M2 (RR)
+    'front_left_wheel_joint',   # M3 (FL)
+    'front_right_wheel_joint',  # M4 (FR)
+)
+MTEST_MAX_CMD = 30
+MTEST_MAX_DURATION_MS = 1500
+
+
+# ---------------------------------------------------------------------------
+# Pure Kinematics & Serial Protocol Helpers (independently unit-testable)
 # ---------------------------------------------------------------------------
 @dataclass
 class TelemetrySample:
@@ -58,6 +94,40 @@ class TelemetrySample:
     az_mps2: float = 9.80665
     gx_radps: float = 0.0
     gy_radps: float = 0.0
+    # Optional per-channel normalized encoder ticks and velocities ordered (M1=RL, M2=RR, M3=FL, M4=FR)
+    ticks_m: Optional[tuple[int, int, int, int]] = None
+    v_m_mps: Optional[tuple[float, float, float, float]] = None
+
+
+def compute_skid_steer_forward_kinematics(
+    v_m1: float,
+    v_m2: float,
+    v_m3: float,
+    v_m4: float,
+    effective_track_width: float,
+) -> tuple[float, float, float, float]:
+    """Compute 4WD skid-steer forward kinematics for M1=RL, M2=RR, M3=FL, M4=FR.
+
+    Inputs must already have encoder polarity applied (+ = forward rolling).
+    Returns (v_robot, omega_robot, v_left, v_right).
+    """
+    v_left = (float(v_m1) + float(v_m3)) / 2.0
+    v_right = (float(v_m2) + float(v_m4)) / 2.0
+    v_robot = (v_left + v_right) / 2.0
+    omega_robot = (v_right - v_left) / max(1e-4, float(effective_track_width))
+    return v_robot, omega_robot, v_left, v_right
+
+
+def compute_skid_steer_inverse_kinematics(
+    v_cmd: float,
+    omega_cmd: float,
+    effective_track_width: float,
+) -> tuple[float, float, float, float]:
+    """Compute 4WD skid-steer inverse kinematics targets ordered (M1=RL, M2=RR, M3=FL, M4=FR)."""
+    half_w = 0.5 * float(omega_cmd) * float(effective_track_width)
+    v_left = float(v_cmd) - half_w
+    v_right = float(v_cmd) + half_w
+    return (v_left, v_right, v_left, v_right)
 
 
 def xor_checksum(payload: str) -> int:
@@ -77,8 +147,28 @@ def format_cmd_packet(v_mps: float, w_radps: float, estop: bool) -> bytes:
     return f'{payload}*{chk:02X}\n'.encode('ascii')
 
 
+def format_motor_test_packet(
+    channel: int,
+    cmd: int,
+    duration_ms: int,
+    apply_sign: bool = True,
+) -> bytes:
+    """Build a bounded, checksummed single-motor diagnostic MTEST packet (ch 1..4, 0=stop)."""
+    ch = int(channel)
+    if ch == 0 or int(cmd) == 0 or int(duration_ms) <= 0:
+        payload = 'MTEST,0,0,0,0'
+    else:
+        if ch < 1 or ch > 4:
+            raise ValueError(f'Motor channel must be in 1..4 (or 0 to stop), got {ch}')
+        clamped_cmd = max(-MTEST_MAX_CMD, min(MTEST_MAX_CMD, int(cmd)))
+        clamped_dur = max(50, min(MTEST_MAX_DURATION_MS, int(duration_ms)))
+        payload = f'MTEST,{ch},{clamped_cmd},{clamped_dur},{1 if apply_sign else 0}'
+    chk = xor_checksum(payload)
+    return f'{payload}*{chk:02X}\n'.encode('ascii')
+
+
 def parse_tel_packet(raw_line: str) -> Optional[TelemetrySample]:
-    """Validate checksum and parse a 9-field (legacy) or 13-field TEL packet."""
+    """Validate checksum and parse a 9-field (legacy), 13-field (IMU), or 21-field (4-wheel) TEL packet."""
     line = raw_line.strip()
     if not line or line.startswith('#'):
         return None
@@ -99,8 +189,11 @@ def parse_tel_packet(raw_line: str) -> Optional[TelemetrySample]:
     parts = payload.split(',')
     if not parts or parts[0] != 'TEL':
         return None
-    if len(parts) not in (10, 14):
+    if len(parts) not in (10, 14, 22):
         return None
+
+    ticks_m: Optional[tuple[int, int, int, int]] = None
+    v_m_mps: Optional[tuple[float, float, float, float]] = None
 
     try:
         t_ms = int(parts[1])
@@ -113,17 +206,23 @@ def parse_tel_packet(raw_line: str) -> Optional[TelemetrySample]:
         ax = float(parts[8])
         tof_mm = float(parts[9])
 
-        if len(parts) == 14:
+        if len(parts) >= 14:
             ay = float(parts[10])
             az = float(parts[11])
             gx = float(parts[12])
             gy = float(parts[13])
         else:
             ay, az, gx, gy = 0.0, 9.80665, 0.0, 0.0
+
+        if len(parts) == 22:
+            ticks_m = (int(parts[14]), int(parts[15]), int(parts[16]), int(parts[17]))
+            v_m_mps = (float(parts[18]), float(parts[19]), float(parts[20]), float(parts[21]))
     except ValueError:
         return None
 
-    floats = (v_l, v_r, yaw, gz, ax, tof_mm, ay, az, gx, gy)
+    floats: list[float] = [v_l, v_r, yaw, gz, ax, tof_mm, ay, az, gx, gy]
+    if v_m_mps is not None:
+        floats.extend(v_m_mps)
     if not all(math.isfinite(x) for x in floats):
         return None
 
@@ -141,6 +240,8 @@ def parse_tel_packet(raw_line: str) -> Optional[TelemetrySample]:
         az_mps2=az,
         gx_radps=gx,
         gy_radps=gy,
+        ticks_m=ticks_m,
+        v_m_mps=v_m_mps,
     )
 
 
@@ -179,6 +280,10 @@ class Esp32BridgeNode(Node):
         self._odom_yaw: float = 0.0
         self._prev_ticks_l: Optional[int] = None
         self._prev_ticks_r: Optional[int] = None
+        self._prev_ticks_m: Optional[list[int]] = None
+        self._seen_nonzero_ticks: bool = False
+        self._rejected_tick_glitches: int = 0
+        self._glitch_streak: list[int] = [0, 0, 0, 0]
         self._prev_t_ms: Optional[int] = None
 
         # Serial transport state
@@ -199,10 +304,19 @@ class Esp32BridgeNode(Node):
 
         self.create_subscription(Twist, '/cmd_vel', self._cmd_cb, 10)
         self.create_subscription(Bool, '/estop', self._estop_cb, 10)
+        self.create_subscription(String, '/motor_test', self._motor_test_cb, 10)
 
         self.odom_pub = self.create_publisher(Odometry, self.odom_topic, pub_qos)
         self.imu_pub = self.create_publisher(Imu, '/imu/data_raw', pub_qos)
         self.tof_pub = self.create_publisher(Range, self.tof_topic, pub_qos)
+        self.joint_state_pub = (
+            self.create_publisher(JointState, self.joint_states_topic, pub_qos)
+            if self.publish_joint_states
+            else None
+        )
+        self._tf_broadcaster: Optional[TransformBroadcaster] = (
+            TransformBroadcaster(self) if self.publish_tf else None
+        )
 
         # Start background serial reader thread (handles open + auto-reconnect)
         self._rx_thread = threading.Thread(target=self._serial_rx_loop, daemon=True)
@@ -213,8 +327,9 @@ class Esp32BridgeNode(Node):
 
         self.get_logger().info(
             f'esp32_bridge_node started (port={self.serial_port}, baud={self.baud_rate}, '
-            f'cmd_rate={self.cmd_rate_hz:.0f} Hz, apply_imu_calib={self.apply_imu_calib}, '
-            f'imu_calib_active={self._imu_calib_active}).'
+            f'cmd_rate={self.cmd_rate_hz:.0f} Hz, odom_topic={self.odom_topic}, '
+            f'tof_topic={self.tof_topic}, publish_tf={self.publish_tf}, '
+            f'apply_imu_calib={self.apply_imu_calib}, imu_calib_active={self._imu_calib_active}).'
         )
 
     # ------------------------------------------------------------------
@@ -238,6 +353,9 @@ class Esp32BridgeNode(Node):
         self.declare_parameter('encoder_calib_file', '')
 
         self.declare_parameter('odom_topic', '/wheel/odom_raw')
+        self.declare_parameter('publish_tf', False)
+        self.declare_parameter('publish_joint_states', True)
+        self.declare_parameter('joint_states_topic', '/joint_states')
         self.declare_parameter('tof_topic', '/tof/range_raw')
         self.declare_parameter('tof_min_range_m', 0.03)
         self.declare_parameter('tof_max_range_m', 2.00)
@@ -263,6 +381,9 @@ class Esp32BridgeNode(Node):
         self.encoder_calib_file: str = str(self.get_parameter('encoder_calib_file').value)
 
         self.odom_topic: str = str(self.get_parameter('odom_topic').value)
+        self.publish_tf: bool = bool(self.get_parameter('publish_tf').value)
+        self.publish_joint_states: bool = bool(self.get_parameter('publish_joint_states').value)
+        self.joint_states_topic: str = str(self.get_parameter('joint_states_topic').value)
         self.tof_topic: str = str(self.get_parameter('tof_topic').value)
         self.tof_min_range_m: float = float(self.get_parameter('tof_min_range_m').value)
         self.tof_max_range_m: float = float(self.get_parameter('tof_max_range_m').value)
@@ -367,6 +488,45 @@ class Esp32BridgeNode(Node):
                 self._cmd_w = 0.0
         if msg.data:
             self.get_logger().warn('Software /estop latched TRUE — commanding hard stop.')
+            # Immediately transmit hard-stop packet instead of waiting for next 50 Hz tick
+            self._write_serial(format_cmd_packet(0.0, 0.0, True))
+
+    def _motor_test_cb(self, msg: String) -> None:
+        raw = msg.data.strip()
+        if not raw:
+            return
+        with self._cmd_lock:
+            if self._sw_estop:
+                self.get_logger().warn('Ignoring /motor_test while software /estop is latched TRUE.')
+                return
+        if raw.upper() == 'STOP':
+            self._write_serial(format_motor_test_packet(0, 0, 0, False))
+            return
+        parts = [p.strip() for p in raw.split(',')]
+        if len(parts) not in (3, 4):
+            self.get_logger().warn(f'Invalid /motor_test payload "{raw}" (expected "ch,cmd,dur_ms[,apply_sign]")')
+            return
+        try:
+            ch = int(parts[0])
+            cmd = int(parts[1])
+            dur_ms = int(parts[2])
+            apply_sign = bool(int(parts[3])) if len(parts) == 4 else True
+            pkt = format_motor_test_packet(ch, cmd, dur_ms, apply_sign=apply_sign)
+        except ValueError as exc:
+            self.get_logger().warn(f'Rejected /motor_test payload "{raw}": {exc}')
+            return
+        self.get_logger().info(f'Sending bounded bench motor test: {pkt.decode("ascii").strip()}')
+        self._write_serial(pkt)
+
+    def _write_serial(self, pkt: bytes) -> None:
+        with self._ser_lock:
+            ser = self._ser
+            if ser is not None and ser.is_open:
+                try:
+                    ser.write(pkt)
+                except serial.SerialException as exc:
+                    self.get_logger().warn(f'Serial TX error ({exc}); will reconnect.')
+                    self._close_serial_locked()
 
     def _tx_cmd_timer(self) -> None:
         now = time.monotonic()
@@ -376,15 +536,7 @@ class Esp32BridgeNode(Node):
             v = 0.0 if (stale or estop) else self._cmd_v
             w = 0.0 if (stale or estop) else self._cmd_w
 
-        pkt = format_cmd_packet(v, w, estop)
-        with self._ser_lock:
-            ser = self._ser
-            if ser is not None and ser.is_open:
-                try:
-                    ser.write(pkt)
-                except serial.SerialException as exc:
-                    self.get_logger().warn(f'Serial TX error ({exc}); will reconnect.')
-                    self._close_serial_locked()
+        self._write_serial(format_cmd_packet(v, w, estop))
 
     # ------------------------------------------------------------------
     # Serial Connection Management & Background RX Loop
@@ -409,12 +561,15 @@ class Esp32BridgeNode(Node):
             if not os.path.exists(port):
                 continue
             try:
-                ser = serial.Serial(
-                    port=port,
-                    baudrate=self.baud_rate,
-                    timeout=0.05,
-                    write_timeout=0.05,
-                )
+                ser = serial.Serial()
+                ser.port = port
+                ser.baudrate = self.baud_rate
+                ser.timeout = 0.05
+                ser.write_timeout = 0.05
+                # Prevent ESP32 auto-reset / ROM-bootloader latch on Linux port open
+                ser.dtr = False
+                ser.rts = False
+                ser.open()
                 ser.reset_input_buffer()
                 with self._ser_lock:
                     self._ser = ser
@@ -464,6 +619,14 @@ class Esp32BridgeNode(Node):
                 continue
             if line.startswith('#'):
                 self.get_logger().info(f'ESP32: {line}')
+                if line.startswith('#BOOT'):
+                    # Reset encoder baselines after ESP32 reboot so zeroed accumulators
+                    # are never mistaken for a torn-read jump against pre-boot ticks.
+                    self._prev_t_ms = None
+                    self._prev_ticks_m = None
+                    self._prev_ticks_l = None
+                    self._prev_ticks_r = None
+                    self._glitch_streak = [0, 0, 0, 0]
                 continue
 
             sample = parse_tel_packet(line)
@@ -484,7 +647,7 @@ class Esp32BridgeNode(Node):
     def _publish_telemetry(self, s: TelemetrySample) -> None:
         stamp = self.get_clock().now().to_msg()
 
-        # 1. Wheel Odometry (/wheel/odom_raw)
+        # 1. Wheel Odometry (/wheel/odom_raw) — M1=RL, M2=RR, M3=FL, M4=FR
         dt_s = 0.0
         if self._prev_t_ms is not None:
             dt_ms = s.t_ms - self._prev_t_ms
@@ -492,14 +655,101 @@ class Esp32BridgeNode(Node):
                 dt_s = dt_ms * 1e-3
         self._prev_t_ms = s.t_ms
 
-        if self._prev_ticks_l is not None and self._prev_ticks_r is not None and dt_s > 0.0:
+        m_per_tick_l = (2.0 * math.pi * self.r_left_m) / max(1.0, self.tpr_left)
+        m_per_tick_r = (2.0 * math.pi * self.r_right_m) / max(1.0, self.tpr_right)
+
+        if s.ticks_m is not None and self._prev_ticks_m is not None and dt_s > 0.0:
+            # Guard against Hiwonder STM32 non-atomic 32-bit I2C torn reads (e.g. +/-65536 tick glitches):
+            # Allow legitimate Hiwonder ~100 ms batched encoder updates (up to ~800 ticks/frame), while
+            # rejecting single-frame torn-halfword spikes WITHOUT updating _prev_ticks_m[i]. If a jump
+            # persists for >= 3 consecutive frames (e.g., missed #BOOT reset), resynchronize cleanly.
+            max_ticks_l = max(800.0, (2.50 * dt_s) / max(1e-9, m_per_tick_l) + 600.0)
+            max_ticks_r = max(800.0, (2.50 * dt_s) / max(1e-9, m_per_tick_r) + 600.0)
+            max_ticks_ch = (max_ticks_l, max_ticks_r, max_ticks_l, max_ticks_r)
+
+            if not hasattr(self, '_glitch_streak'):
+                self._glitch_streak = [0, 0, 0, 0]
+
+            d_m = [0, 0, 0, 0]
+            clean_ticks_m = list(self._prev_ticks_m)
+            for i in range(4):
+                di = s.ticks_m[i] - self._prev_ticks_m[i]
+                if abs(di) > max_ticks_ch[i]:
+                    self._glitch_streak[i] += 1
+                    if self._glitch_streak[i] >= 3:
+                        self.get_logger().warning(
+                            f'Resyncing encoder baseline on M{i+1} after persistent step (delta={di:+d} ticks)'
+                        )
+                        clean_ticks_m[i] = s.ticks_m[i]
+                        self._glitch_streak[i] = 0
+                        d_m[i] = 0
+                    else:
+                        self._rejected_tick_glitches += 1
+                        if self._rejected_tick_glitches % 10 == 1:
+                            self.get_logger().warning(
+                                f'Rejected torn encoder I2C glitch on M{i+1} (delta={di:+d} ticks in {dt_s*1e3:.0f} ms; '
+                                f'total={self._rejected_tick_glitches})'
+                            )
+                        d_m[i] = 0
+                else:
+                    self._glitch_streak[i] = 0
+                    d_m[i] = di
+                    clean_ticks_m[i] = s.ticks_m[i]
+
+            d_m1, d_m2, d_m3, d_m4 = d_m
+            if d_m1 != 0 or d_m2 != 0 or d_m3 != 0 or d_m4 != 0:
+                self._seen_nonzero_ticks = True
+
+            v_m1 = (d_m1 * m_per_tick_l) / dt_s  # M1 = Rear Left
+            v_m2 = (d_m2 * m_per_tick_r) / dt_s  # M2 = Rear Right
+            v_m3 = (d_m3 * m_per_tick_l) / dt_s  # M3 = Front Left
+            v_m4 = (d_m4 * m_per_tick_r) / dt_s  # M4 = Front Right
+
+            # Velocity-only fallback ONLY if encoders have never emitted ticks (prevents post-stop EMA drift!)
+            if (
+                not self._seen_nonzero_ticks
+                and s.v_m_mps is not None
+                and any(abs(v) > 1e-4 for v in s.v_m_mps)
+            ):
+                v_m1, v_m2, v_m3, v_m4 = s.v_m_mps
+
+            vx, wz, _, _ = compute_skid_steer_forward_kinematics(
+                v_m1, v_m2, v_m3, v_m4, self.wheel_sep_m
+            )
+            ds = vx * dt_s
+            dtheta = wz * dt_s
+            mid_yaw = self._odom_yaw + 0.5 * dtheta
+            self._odom_x += ds * math.cos(mid_yaw)
+            self._odom_y += ds * math.sin(mid_yaw)
+            self._odom_yaw = _wrap_angle(self._odom_yaw + dtheta)
+            self._prev_ticks_m = clean_ticks_m
+        elif self._prev_ticks_l is not None and self._prev_ticks_r is not None and dt_s > 0.0:
+            max_ticks_l = max(800.0, (2.50 * dt_s) / max(1e-9, m_per_tick_l) + 600.0)
+            max_ticks_r = max(800.0, (2.50 * dt_s) / max(1e-9, m_per_tick_r) + 600.0)
             d_ticks_l = s.ticks_left - self._prev_ticks_l
             d_ticks_r = s.ticks_right - self._prev_ticks_r
-            ds_l = (2.0 * math.pi * self.r_left_m) * (d_ticks_l / self.tpr_left)
-            ds_r = (2.0 * math.pi * self.r_right_m) * (d_ticks_r / self.tpr_right)
+            if abs(d_ticks_l) > max_ticks_l:
+                d_ticks_l = 0
+                self._rejected_tick_glitches += 1
+            else:
+                self._prev_ticks_l = s.ticks_left
+            if abs(d_ticks_r) > max_ticks_r:
+                d_ticks_r = 0
+                self._rejected_tick_glitches += 1
+            else:
+                self._prev_ticks_r = s.ticks_right
+            if d_ticks_l != 0 or d_ticks_r != 0:
+                self._seen_nonzero_ticks = True
+            ds_l = d_ticks_l * m_per_tick_l
+            ds_r = d_ticks_r * m_per_tick_r
 
-            # Fallback to firmware velocities if encoders didn't change due to coarse tick reporting
-            if d_ticks_l == 0 and d_ticks_r == 0 and (abs(s.v_left_mps) > 1e-4 or abs(s.v_right_mps) > 1e-4):
+            # Velocity-only fallback ONLY if ticks have never been observed (prevents post-stop EMA drift!)
+            if (
+                not self._seen_nonzero_ticks
+                and d_ticks_l == 0
+                and d_ticks_r == 0
+                and (abs(s.v_left_mps) > 1e-4 or abs(s.v_right_mps) > 1e-4)
+            ):
                 ds_l = s.v_left_mps * dt_s
                 ds_r = s.v_right_mps * dt_s
 
@@ -513,11 +763,63 @@ class Esp32BridgeNode(Node):
             vx = ds / dt_s
             wz = dtheta / dt_s
         else:
-            vx = 0.5 * (s.v_left_mps + s.v_right_mps)
-            wz = (s.v_right_mps - s.v_left_mps) / max(1e-4, self.wheel_sep_m)
+            if s.v_m_mps is not None:
+                vx, wz, _, _ = compute_skid_steer_forward_kinematics(
+                    s.v_m_mps[MOTOR_CHANNEL_RL],
+                    s.v_m_mps[MOTOR_CHANNEL_RR],
+                    s.v_m_mps[MOTOR_CHANNEL_FL],
+                    s.v_m_mps[MOTOR_CHANNEL_FR],
+                    self.wheel_sep_m,
+                )
+            else:
+                vx = 0.5 * (s.v_left_mps + s.v_right_mps)
+                wz = (s.v_right_mps - s.v_left_mps) / max(1e-4, self.wheel_sep_m)
+            if s.ticks_m is not None:
+                self._prev_ticks_m = list(s.ticks_m)
+            self._prev_ticks_l = s.ticks_left
+            self._prev_ticks_r = s.ticks_right
 
-        self._prev_ticks_l = s.ticks_left
-        self._prev_ticks_r = s.ticks_right
+        if s.ticks_m is not None and self._prev_ticks_m is not None:
+            # Keep legacy side ticks synced with glitch-cleaned per-wheel counts
+            self._prev_ticks_l = int((self._prev_ticks_m[MOTOR_CHANNEL_RL] + self._prev_ticks_m[MOTOR_CHANNEL_FL]) // 2)
+            self._prev_ticks_r = int((self._prev_ticks_m[MOTOR_CHANNEL_RR] + self._prev_ticks_m[MOTOR_CHANNEL_FR]) // 2)
+
+        # 1b. Hardware Wheel Joint States (/joint_states): M1=RL, M2=RR, M3=FL, M4=FR
+        if self.joint_state_pub is not None:
+            js = JointState()
+            js.header.stamp = stamp
+            js.name = list(WHEEL_JOINT_NAMES)
+            rad_per_tick_l = (2.0 * math.pi) / max(1.0, self.tpr_left)
+            rad_per_tick_r = (2.0 * math.pi) / max(1.0, self.tpr_right)
+            if self._prev_ticks_m is not None:
+                js.position = [
+                    float(self._prev_ticks_m[MOTOR_CHANNEL_RL] * rad_per_tick_l),
+                    float(self._prev_ticks_m[MOTOR_CHANNEL_RR] * rad_per_tick_r),
+                    float(self._prev_ticks_m[MOTOR_CHANNEL_FL] * rad_per_tick_l),
+                    float(self._prev_ticks_m[MOTOR_CHANNEL_FR] * rad_per_tick_r),
+                ]
+            else:
+                js.position = [
+                    float(s.ticks_left * rad_per_tick_l),
+                    float(s.ticks_right * rad_per_tick_r),
+                    float(s.ticks_left * rad_per_tick_l),
+                    float(s.ticks_right * rad_per_tick_r),
+                ]
+            if s.v_m_mps is not None:
+                js.velocity = [
+                    float(s.v_m_mps[MOTOR_CHANNEL_RL] / max(1e-4, self.r_left_m)),
+                    float(s.v_m_mps[MOTOR_CHANNEL_RR] / max(1e-4, self.r_right_m)),
+                    float(s.v_m_mps[MOTOR_CHANNEL_FL] / max(1e-4, self.r_left_m)),
+                    float(s.v_m_mps[MOTOR_CHANNEL_FR] / max(1e-4, self.r_right_m)),
+                ]
+            else:
+                js.velocity = [
+                    float(s.v_left_mps / max(1e-4, self.r_left_m)),
+                    float(s.v_right_mps / max(1e-4, self.r_right_m)),
+                    float(s.v_left_mps / max(1e-4, self.r_left_m)),
+                    float(s.v_right_mps / max(1e-4, self.r_right_m)),
+                ]
+            self.joint_state_pub.publish(js)
 
         odom = Odometry()
         odom.header.stamp = stamp
@@ -547,6 +849,20 @@ class Esp32BridgeNode(Node):
         odom.twist.covariance[28] = 1.0e6
         odom.twist.covariance[35] = 5.0e-2
         self.odom_pub.publish(odom)
+
+        if self._tf_broadcaster is not None:
+            tf_msg = TransformStamped()
+            tf_msg.header.stamp = stamp
+            tf_msg.header.frame_id = odom.header.frame_id
+            tf_msg.child_frame_id = odom.child_frame_id
+            tf_msg.transform.translation.x = self._odom_x
+            tf_msg.transform.translation.y = self._odom_y
+            tf_msg.transform.translation.z = 0.0
+            tf_msg.transform.rotation.x = qx
+            tf_msg.transform.rotation.y = qy
+            tf_msg.transform.rotation.z = qz
+            tf_msg.transform.rotation.w = qw
+            self._tf_broadcaster.sendTransform(tf_msg)
 
         # 2. IMU (/imu/data_raw)
         raw_accel = np.array([s.ax_mps2, s.ay_mps2, s.az_mps2], dtype=np.float64)

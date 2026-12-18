@@ -50,7 +50,7 @@ from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
-from std_msgs.msg import Int8, String
+from std_msgs.msg import Bool, Int8, String
 
 from amr_interfaces.msg import LaneState, ObstacleState
 
@@ -65,6 +65,75 @@ def _wrap_angle(angle: float) -> float:
 
 def _is_finite(*vals: float) -> bool:
     return all(math.isfinite(v) for v in vals)
+
+
+def _norm_topic(topic: str) -> str:
+    cleaned = topic.strip()
+    while '//' in cleaned:
+        cleaned = cleaned.replace('//', '/')
+    if cleaned and not cleaned.startswith('/'):
+        cleaned = '/' + cleaned
+    if len(cleaned) > 1 and cleaned.endswith('/'):
+        cleaned = cleaned.rstrip('/')
+    return cleaned
+
+
+def validate_odom_covariance(
+    vx_cov: float,
+    wz_cov: float,
+    using_ekf: bool,
+    max_ekf_vx_cov: float,
+    max_ekf_wz_cov: float,
+    max_raw_vx_cov: float,
+    max_raw_wz_cov: float,
+) -> Optional[str]:
+    """Validate odometry twist covariance with separate bounds for EKF vs. raw wheel odometry.
+
+    Returns None when covariance is acceptable, or a descriptive fault string otherwise.
+    """
+    if not _is_finite(vx_cov, wz_cov):
+        return 'odometry covariance contains NaN/Inf'
+    if vx_cov < 0.0 or wz_cov < 0.0:
+        return f'odometry covariance negative (vx={vx_cov:.4f}, wz={wz_cov:.4f})'
+    if using_ekf:
+        if vx_cov > max_ekf_vx_cov:
+            return f'EKF vx covariance too high ({vx_cov:.4f} > {max_ekf_vx_cov:.4f})'
+        if wz_cov > max_ekf_wz_cov:
+            return f'EKF wz covariance too high ({wz_cov:.4f} > {max_ekf_wz_cov:.4f})'
+    else:
+        if vx_cov > max_raw_vx_cov:
+            return f'raw odom vx covariance too high ({vx_cov:.4f} > {max_raw_vx_cov:.4f})'
+        if wz_cov > max_raw_wz_cov:
+            return f'raw odom wz covariance too high ({wz_cov:.4f} > {max_raw_wz_cov:.4f})'
+    return None
+
+
+def compute_adaptive_switch_plan(
+    obs_dist_m: float,
+    v_switch_max: float,
+    switch_length_nom: float,
+    v_switch_min: float = 0.22,
+    switch_length_min: float = 1.05,
+    d_full_speed_m: float = 1.15,
+    d_tight_m: float = 0.58,
+) -> tuple[float, float]:
+    """Choose the fastest collision-free (v_switch, switch_length) from live ToF distance.
+
+    Calibrated from 2D rigid-body swept-footprint geometry of the 38.0 x 29.5 cm 4WD robot
+    against a worst-case 40 cm full-lane obstacle (including ~0.35 s Hiwonder actuation lag):
+      - obs_dist_m >= d_full_speed_m : full race speed (v_switch_max, switch_length_nom)
+      - d_tight_m < obs_dist_m < d_full_speed_m : scales down v_switch & tightens L_sw
+        proportionally so the robot decelerates harder into a sharper arc and clears the box.
+      - obs_dist_m <= d_tight_m : tightest avoidance plan (v_switch_min, switch_length_min).
+    """
+    if not math.isfinite(obs_dist_m) or obs_dist_m >= d_full_speed_m:
+        return float(v_switch_max), float(switch_length_nom)
+    ratio = max(0.0, min(1.0, (obs_dist_m - d_tight_m) / max(1e-3, d_full_speed_m - d_tight_m)))
+    v_lo = min(float(v_switch_min), float(v_switch_max))
+    l_lo = min(float(switch_length_min), float(switch_length_nom))
+    v_eff = v_lo + ratio * (float(v_switch_max) - v_lo)
+    l_eff = l_lo + ratio * (float(switch_length_nom) - l_lo)
+    return v_eff, l_eff
 
 
 class ControlState(Enum):
@@ -82,8 +151,8 @@ class ControlState(Enum):
 class ControlNode(Node):
     """50 Hz Task 1 & Task 2 Stanley-inspired controller with sensor-triggered lane-switching FSM."""
 
-    def __init__(self) -> None:
-        super().__init__('control_node')
+    def __init__(self, **kwargs) -> None:
+        super().__init__('control_node', **kwargs)
 
         self._declare_parameters()
         self._load_parameters()
@@ -96,6 +165,7 @@ class ControlNode(Node):
 
         self._odom_msg: Optional[Odometry] = None
         self._odom_rx_s: Optional[float] = None
+        self._odom_valid: bool = False
 
         self._raw_odom_rx_s: Optional[float] = None
         self._raw_odom_valid: bool = False
@@ -129,12 +199,20 @@ class ControlNode(Node):
         self._switch_target_d: float = 0.0
         self._switch_last_good_cam_t: float = 0.0
         self._switch_count: int = 0
+        self._active_v_switch: float = self.v_switch
+        self._active_switch_length_m: float = self.switch_length_m
 
         self._settle_start_s: float = 0.0
         self._settle_start_t: float = 0.0
 
-        # Latched stop for unrecoverable Task 2 maneuver faults / blocked target lane
+        # Task 2 startup auto-lane detection state (active when active_lane == 0 and enable_lane_switch)
+        self._auto_lane_candidate: int = 0
+        self._auto_lane_vote_count: int = 0
+        self._auto_lane_wait_start_s: Optional[float] = None
+
+        # Latched stop for unrecoverable faults / E-stop (prevents automatic restart after E-stop)
         self._latched_stop: Optional[tuple[ControlState, str]] = None
+        self._sw_estop_latched: bool = False
 
         # Command output state (for acceleration / deceleration slew-rate limiting)
         self._cmd_v: float = 0.0
@@ -156,6 +234,8 @@ class ControlNode(Node):
         self.create_subscription(Odometry, self.raw_odom_topic, self._raw_odom_cb, sensor_qos)
         self.create_subscription(Imu, self.raw_imu_topic, self._raw_imu_cb, sensor_qos)
         self.create_subscription(ObstacleState, self.obstacle_topic, self._obstacle_cb, sensor_qos)
+        self.create_subscription(Int8, '/perception/detected_lane', self._detected_lane_cb, 10)
+        self.create_subscription(Bool, '/estop', self._estop_cb, 10)
 
         # Publishers
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
@@ -170,6 +250,7 @@ class ControlNode(Node):
             f'control_node started (mode={self.mode}, enable_lane_switch={self.enable_lane_switch}, '
             f'rate={self.control_rate_hz:.0f} Hz, v_cruise={self.v_cruise:.2f} m/s, '
             f'v_switch={self.v_switch:.2f} m/s, odom_topic={self.odom_topic}, '
+            f'using_ekf_odom={self._using_ekf_odom}, '
             f'k_psi={self.k_psi:.2f}, k_e={self.k_e:.2f}, k_w={self.k_w:.2f}, '
             f'k_soft={self.k_soft:.2f}, k_d_yaw={self.k_d_yaw:.2f}).'
         )
@@ -182,9 +263,12 @@ class ControlNode(Node):
         self.declare_parameter('control_rate_hz', 50.0)
         self.declare_parameter('active_lane_rate_hz', 20.0)
         self.declare_parameter('active_lane', 1)
+        self.declare_parameter('auto_lane_votes', 5)
+        self.declare_parameter('auto_lane_timeout_s', 4.0)
         self.declare_parameter('enable_lane_switch', False)
 
         self.declare_parameter('odom_topic', '/odometry/filtered')
+        self.declare_parameter('use_ekf', True)
         self.declare_parameter('raw_odom_topic', '/wheel/odom_raw')
         self.declare_parameter('raw_imu_topic', '/imu/data_raw')
         self.declare_parameter('lane_topic', '/perception/lane_state')
@@ -194,6 +278,7 @@ class ControlNode(Node):
         self.declare_parameter('finish_stop_tol_m', 0.02)
         self.declare_parameter('finish_coast_zone_m', 0.65)
         self.declare_parameter('finish_decel_m_s2', 1.0)
+        self.declare_parameter('brake_after_target', True)
 
         self.declare_parameter('v_cruise', 0.35)
         self.declare_parameter('v_min', 0.08)
@@ -224,14 +309,23 @@ class ControlNode(Node):
         self.declare_parameter('obstacle_stop_dist_m', 0.35)
         self.declare_parameter('max_ekf_vx_cov', 0.02)
         self.declare_parameter('max_ekf_wz_cov', 0.02)
+        self.declare_parameter('max_raw_odom_vx_cov', 0.10)
+        self.declare_parameter('max_raw_odom_wz_cov', 0.25)
         self.declare_parameter('check_cmd_vel_conflicts', True)
+        self.declare_parameter('latch_emergency_stop', True)
 
         # Task 2 lane-switching parameters (inactive when enable_lane_switch=False)
         self.declare_parameter('lane_width_m', 0.40)
         self.declare_parameter('switch_length_m', 1.40)
+        self.declare_parameter('adaptive_switch_plan', True)
+        self.declare_parameter('switch_v_min_mps', 0.22)
+        self.declare_parameter('switch_length_min_m', 1.05)
+        self.declare_parameter('switch_full_speed_dist_m', 1.15)
+        self.declare_parameter('switch_tight_dist_m', 0.58)
         self.declare_parameter('switch_profile_skew', 1.45)
         self.declare_parameter('switch_initiate_hold_s', 0.06)
         self.declare_parameter('switch_ff_scale', 1.0)
+        self.declare_parameter('switch_lead_s', 0.09)
         self.declare_parameter('k_psi_switch', 3.0)
         self.declare_parameter('k_e_switch', 3.0)
         self.declare_parameter('k_w_switch', 2.2)
@@ -260,11 +354,23 @@ class ControlNode(Node):
         self.mode = str(p('mode'))
         self.control_rate_hz = max(10.0, float(p('control_rate_hz')))
         self.active_lane_rate_hz = max(5.0, float(p('active_lane_rate_hz')))
-        self.active_lane = 1 if int(p('active_lane')) >= 0 else -1
         self.enable_lane_switch = bool(p('enable_lane_switch'))
+        raw_active_lane = int(p('active_lane'))
+        if raw_active_lane == 0 and self.enable_lane_switch:
+            self.active_lane = 0
+            self._auto_lane_pending = True
+        else:
+            self.active_lane = 1 if raw_active_lane >= 0 else -1
+            self._auto_lane_pending = False
+        self.auto_lane_votes = max(1, int(p('auto_lane_votes')))
+        self.auto_lane_timeout_s = max(0.5, float(p('auto_lane_timeout_s')))
 
         self.odom_topic = str(p('odom_topic'))
+        self.use_ekf = bool(p('use_ekf'))
         self.raw_odom_topic = str(p('raw_odom_topic'))
+        self._using_ekf_odom = (
+            self.use_ekf and (_norm_topic(self.odom_topic) != _norm_topic(self.raw_odom_topic))
+        )
         self.raw_imu_topic = str(p('raw_imu_topic'))
         self.lane_topic = str(p('lane_topic'))
         self.obstacle_topic = str(p('obstacle_topic'))
@@ -273,6 +379,7 @@ class ControlNode(Node):
         self.finish_stop_tol_m = float(p('finish_stop_tol_m'))
         self.finish_coast_zone_m = float(p('finish_coast_zone_m'))
         self.finish_decel_m_s2 = max(0.1, float(p('finish_decel_m_s2')))
+        self.brake_after_target = bool(p('brake_after_target'))
 
         self.v_cruise = max(0.0, float(p('v_cruise')))
         self.v_min = max(0.0, min(self.v_cruise, float(p('v_min'))))
@@ -303,14 +410,23 @@ class ControlNode(Node):
         self.obstacle_stop_dist_m = float(p('obstacle_stop_dist_m'))
         self.max_ekf_vx_cov = float(p('max_ekf_vx_cov'))
         self.max_ekf_wz_cov = float(p('max_ekf_wz_cov'))
+        self.max_raw_odom_vx_cov = float(p('max_raw_odom_vx_cov'))
+        self.max_raw_odom_wz_cov = float(p('max_raw_odom_wz_cov'))
         self.check_cmd_vel_conflicts = bool(p('check_cmd_vel_conflicts'))
+        self.latch_emergency_stop = bool(p('latch_emergency_stop'))
 
         # Task 2 lane-switching parameters
         self.lane_width_m = max(0.20, float(p('lane_width_m')))
         self.switch_length_m = max(0.60, float(p('switch_length_m')))
+        self.adaptive_switch_plan = bool(p('adaptive_switch_plan'))
+        self.switch_v_min_mps = max(0.12, float(p('switch_v_min_mps')))
+        self.switch_length_min_m = max(0.60, float(p('switch_length_min_m')))
+        self.switch_full_speed_dist_m = max(0.60, float(p('switch_full_speed_dist_m')))
+        self.switch_tight_dist_m = max(0.30, min(self.switch_full_speed_dist_m - 0.10, float(p('switch_tight_dist_m'))))
         self.switch_profile_skew = max(1.0, float(p('switch_profile_skew')))
         self.switch_initiate_hold_s = max(0.0, float(p('switch_initiate_hold_s')))
         self.switch_ff_scale = max(0.5, float(p('switch_ff_scale')))
+        self.switch_lead_s = max(0.0, min(0.50, float(p('switch_lead_s'))))
         self.k_psi_switch = float(p('k_psi_switch'))
         self.k_e_switch = float(p('k_e_switch'))
         self.k_w_switch = float(p('k_w_switch'))
@@ -324,9 +440,9 @@ class ControlNode(Node):
         self.switch_lane_loss_timeout_s = max(0.10, float(p('switch_lane_loss_timeout_s')))
         self.max_switch_time_s = max(0.50, float(p('max_switch_time_s')))
         self.max_switch_overshoot_m = max(0.10, float(p('max_switch_overshoot_m')))
-        self.hard_estop_dist_m = max(0.10, float(p('hard_estop_dist_m')))
+        self.hard_estop_dist_m = max(0.0, float(p('hard_estop_dist_m')))
         self.target_lane_check_lat_m = max(0.05, float(p('target_lane_check_lat_m')))
-        self.target_lane_blocked_dist_m = max(self.hard_estop_dist_m, float(p('target_lane_blocked_dist_m')))
+        self.target_lane_blocked_dist_m = max(0.0, float(p('target_lane_blocked_dist_m')))
         self.min_switch_remaining_dist_m = max(0.20, float(p('min_switch_remaining_dist_m')))
         self.settle_dist_m = max(0.10, float(p('settle_dist_m')))
         self.settle_min_time_s = max(0.10, float(p('settle_min_time_s')))
@@ -358,7 +474,8 @@ class ControlNode(Node):
         pos = msg.pose.pose.position
         q = msg.pose.pose.orientation
         tw = msg.twist.twist
-        if _is_finite(pos.x, pos.y, tw.linear.x, tw.angular.z, q.x, q.y, q.z, q.w):
+        self._odom_valid = _is_finite(pos.x, pos.y, tw.linear.x, tw.angular.z, q.x, q.y, q.z, q.w)
+        if self._odom_valid:
             self._ekf_x = float(pos.x)
             self._ekf_y = float(pos.y)
             self._ekf_v = float(tw.linear.x)
@@ -382,6 +499,34 @@ class ControlNode(Node):
     def _obstacle_cb(self, msg: ObstacleState) -> None:
         self._obs_msg = msg
         self._obs_rx_s = self._now_s()
+
+    def _detected_lane_cb(self, msg: Int8) -> None:
+        if not self._auto_lane_pending:
+            return
+        val = int(msg.data)
+        if val in (-1, 1):
+            if val == self._auto_lane_candidate:
+                self._auto_lane_vote_count += 1
+            else:
+                self._auto_lane_candidate = val
+                self._auto_lane_vote_count = 1
+            if self._auto_lane_vote_count >= self.auto_lane_votes:
+                self.active_lane = val
+                self._auto_lane_pending = False
+                self._publish_active_lane()
+                self.get_logger().info(
+                    f'Auto-detected starting lane: {"RIGHT (+1)" if val > 0 else "LEFT (-1)"} '
+                    f'({self._auto_lane_vote_count} consecutive votes).'
+                )
+        else:
+            self._auto_lane_vote_count = 0
+
+    def _estop_cb(self, msg: Bool) -> None:
+        if msg.data:
+            self._sw_estop_latched = True
+            self._latched_stop = (ControlState.EMERGENCY_STOP, 'external /estop asserted TRUE')
+            self._set_state(ControlState.EMERGENCY_STOP, 'external /estop asserted TRUE')
+            self._publish_cmd(0.0, 0.0)
 
     def _publish_active_lane(self) -> None:
         lane_msg = Int8()
@@ -409,6 +554,15 @@ class ControlNode(Node):
             return ControlState.WAIT_SENSORS, 'waiting for /perception/lane_state'
         if self.require_obstacle_topic and self._obs_rx_s is None:
             return ControlState.WAIT_SENSORS, 'waiting for /perception/obstacle_state'
+        if self._auto_lane_pending:
+            if self._auto_lane_wait_start_s is None:
+                self._auto_lane_wait_start_s = now_s
+            if (now_s - self._auto_lane_wait_start_s) > self.auto_lane_timeout_s:
+                return (
+                    ControlState.SAFE_STOP,
+                    f'auto-detect starting lane timed out ({self.auto_lane_timeout_s:.1f}s; need 3 tapes visible)',
+                )
+            return ControlState.WAIT_SENSORS, 'auto-detecting starting lane (R/L) from 3-tape BEV'
 
         # 2. Obstacle stream freshness & emergency stop
         if self._obs_msg is not None and self._obs_rx_s is not None:
@@ -424,25 +578,36 @@ class ControlNode(Node):
                         f'obstacle distance {self._obs_msg.dist_m:.2f} m < {self.obstacle_stop_dist_m:.2f} m',
                     )
             else:
-                # Task 2 hard collision stop regardless of FSM state
-                if math.isfinite(self._obs_msg.dist_m) and 0.01 < self._obs_msg.dist_m < self.hard_estop_dist_m:
+                # Task 2 optional hard collision stop (set hard_estop_dist_m <= 0.0 to allow tight grazing passes)
+                if (
+                    self.hard_estop_dist_m > 0.0
+                    and math.isfinite(self._obs_msg.dist_m)
+                    and 0.01 < self._obs_msg.dist_m < self.hard_estop_dist_m
+                ):
                     return (
                         ControlState.EMERGENCY_STOP,
                         f'hard collision stop: obstacle at {self._obs_msg.dist_m:.2f} m < {self.hard_estop_dist_m:.2f} m',
                     )
 
-        # 3. Filtered odometry freshness, validity, and covariance monitor (NO silent fallback)
+        # 3. Odometry freshness, validity, and mode-aware covariance monitor (NO silent fallback)
         if (now_s - self._odom_rx_s) > self.odom_timeout_s:
             return ControlState.SAFE_STOP, f'{self.odom_topic} stale ({now_s - self._odom_rx_s:.2f}s)'
-        if not _is_finite(
+        if not self._odom_valid or not _is_finite(
             self._ekf_x, self._ekf_y, self._ekf_v, self._ekf_w, self._ekf_yaw,
             self._ekf_vx_cov, self._ekf_wz_cov,
         ):
             return ControlState.SAFE_STOP, f'{self.odom_topic} contains NaN/Inf'
-        if self._ekf_vx_cov > self.max_ekf_vx_cov:
-            return ControlState.SAFE_STOP, f'EKF vx covariance too high ({self._ekf_vx_cov:.4f})'
-        if self._ekf_wz_cov > self.max_ekf_wz_cov:
-            return ControlState.SAFE_STOP, f'EKF wz covariance too high ({self._ekf_wz_cov:.4f})'
+        cov_fault = validate_odom_covariance(
+            vx_cov=self._ekf_vx_cov,
+            wz_cov=self._ekf_wz_cov,
+            using_ekf=self._using_ekf_odom,
+            max_ekf_vx_cov=self.max_ekf_vx_cov,
+            max_ekf_wz_cov=self.max_ekf_wz_cov,
+            max_raw_vx_cov=self.max_raw_odom_vx_cov,
+            max_raw_wz_cov=self.max_raw_odom_wz_cov,
+        )
+        if cov_fault is not None:
+            return ControlState.SAFE_STOP, cov_fault
 
         # 4. Independent raw IMU & raw wheel odometry freshness monitors
         if (now_s - self._raw_odom_rx_s) > self.raw_odom_timeout_s or not self._raw_odom_valid:
@@ -515,10 +680,27 @@ class ControlNode(Node):
         self._switch_last_good_cam_t = now_s
         self._switch_count += 1
 
-        dist_str = f'{self._obs_msg.dist_m:.2f} m' if self._obs_msg is not None else 'n/a'
+        # Adaptive distance-aware switch planning: automatically pick fastest collision-free (v_sw, L_sw)
+        obs_d = float(self._obs_msg.dist_m) if self._obs_msg is not None else float('nan')
+        if self.adaptive_switch_plan and math.isfinite(obs_d):
+            self._active_v_switch, self._active_switch_length_m = compute_adaptive_switch_plan(
+                obs_dist_m=obs_d,
+                v_switch_max=min(self.v_switch, self.v_cruise),
+                switch_length_nom=self.switch_length_m,
+                v_switch_min=self.switch_v_min_mps,
+                switch_length_min=self.switch_length_min_m,
+                d_full_speed_m=self.switch_full_speed_dist_m,
+                d_tight_m=self.switch_tight_dist_m,
+            )
+        else:
+            self._active_v_switch = min(self.v_switch, self.v_cruise)
+            self._active_switch_length_m = self.switch_length_m
+
+        dist_str = f'{obs_d:.2f} m' if math.isfinite(obs_d) else 'n/a'
         self._set_state(
             ControlState.SWITCH_INITIATE,
-            f'#{self._switch_count} lane {prev_lane:+d}->{self.active_lane:+d} (obs={dist_str})',
+            f'#{self._switch_count} lane {prev_lane:+d}->{self.active_lane:+d} '
+            f'(obs={dist_str} -> adaptive v_sw={self._active_v_switch:.2f}m/s, L_sw={self._active_switch_length_m:.2f}m)',
         )
 
     def _compute_stanley_cmd(self, e_y: float, e_psi: float, v_cap: float) -> tuple[float, float]:
@@ -629,8 +811,15 @@ class ControlNode(Node):
             return
 
         # Run safety checks first
+        if getattr(self, '_sw_estop_latched', False):
+            self._latch_stop(ControlState.EMERGENCY_STOP, 'external /estop asserted TRUE', dt)
+            return
+
         fault_state, reason = self._check_safety(now_s)
         if fault_state is not None:
+            if fault_state == ControlState.EMERGENCY_STOP and getattr(self, 'latch_emergency_stop', True):
+                self._latch_stop(fault_state, reason, dt)
+                return
             if self.enable_lane_switch and self._in_maneuver_state():
                 self._latch_stop(fault_state, reason, dt)
                 return
@@ -658,7 +847,8 @@ class ControlNode(Node):
         self._s_traveled += max(0.0, self._ekf_v) * cos_heading * dt
 
         d_rem = self.target_distance_m - self._s_traveled
-        if d_rem <= self.finish_stop_tol_m:
+        stop_thresh = 0.0 if self.brake_after_target else self.finish_stop_tol_m
+        if d_rem <= stop_thresh:
             self._set_state(
                 ControlState.FINISHED,
                 f'reached target distance s={self._s_traveled:.3f} m',
@@ -666,8 +856,14 @@ class ControlNode(Node):
             self._publish_cmd(0.0, 0.0)
             return
 
-        # Braking velocity envelope for smooth stop at target_distance_m
-        v_finish_cap = math.sqrt(max(0.0, 2.0 * self.finish_decel_m_s2 * d_rem))
+        # Finish velocity envelope:
+        #   brake_after_target=True  -> maintain full v_cruise across target_distance_m (minimum time),
+        #                               then initiate braking immediately after crossing target_distance_m.
+        #   brake_after_target=False -> legacy square-root pre-braking envelope to stop AT target_distance_m.
+        if self.brake_after_target:
+            v_finish_cap = self.v_cruise
+        else:
+            v_finish_cap = math.sqrt(max(0.0, 2.0 * self.finish_decel_m_s2 * d_rem))
 
         # ------------------------------------------------------------------
         # Task 2 Active Lane-Switch States
@@ -745,7 +941,7 @@ class ControlNode(Node):
     # Task 2 FSM State Handlers
     # ------------------------------------------------------------------
     def _step_switch_initiate(self, now_s: float, dt: float, v_finish_cap: float) -> None:
-        v_sw_eff = min(self.v_switch, self.v_cruise)
+        v_sw_eff = min(self._active_v_switch, self.v_cruise)
         v_target = min(v_sw_eff, v_finish_cap)
         heading_err = _wrap_angle(self._switch_lane_yaw - self._ekf_yaw)
         w_target = self.k_psi_coast * heading_err - self.k_d_yaw * self._ekf_w
@@ -763,7 +959,8 @@ class ControlNode(Node):
             self._switch_last_good_cam_t = now_s
             self._set_state(
                 ControlState.SWITCH_TRANSITION,
-                f'#{self._switch_count} target_lane={self.active_lane:+d}, L_sw={self.switch_length_m:.2f}m, v_sw={v_sw_eff:.2f}',
+                f'#{self._switch_count} target_lane={self.active_lane:+d}, '
+                f'L_sw={self._active_switch_length_m:.2f}m, v_sw={v_sw_eff:.2f}',
             )
 
         v_next, w_next = self._slew_limit(v_target, w_target, dt)
@@ -812,14 +1009,15 @@ class ControlNode(Node):
                 dt,
             )
             return
-        if s_sw > (self.switch_length_m + self.max_switch_overshoot_m):
+        active_len = max(0.60, self._active_switch_length_m)
+        if s_sw > (active_len + self.max_switch_overshoot_m):
             self._latch_stop(
                 ControlState.SAFE_STOP,
                 f'lane switch distance exceeded (s_sw={s_sw:.2f} m, conf={conf:.2f})',
                 dt,
             )
             return
-        if (self._switch_dir * d_sw) > (self.lane_width_m + 0.08) or (self._switch_dir * d_sw) < -0.08:
+        if (self._switch_dir * d_sw) > (self.lane_width_m + 0.14) or (self._switch_dir * d_sw) < -0.14:
             self._latch_stop(
                 ControlState.SAFE_STOP,
                 f'lateral bound exceeded during switch (d_sw={d_sw:+.3f} m)',
@@ -838,18 +1036,26 @@ class ControlNode(Node):
             )
             return
 
-        # 3. Evaluate smooth front-overhang-aware S-curve reference
-        u = max(0.0, min(1.0, s_sw / self.switch_length_m))
+        # 3. Evaluate smooth front-overhang-aware S-curve reference (using adaptive active_len)
+        #    Position d_ref is evaluated at current s_sw; heading psi_ref and curvature kappa_ref
+        #    are evaluated switch_lead_s ahead to cancel ~0.35 s Hiwonder steering lag without slowing down.
+        u = max(0.0, min(1.0, s_sw / active_len))
         delta_d = self._switch_target_d - self._switch_d0
-        if s_sw < self.switch_length_m:
-            f, df_du, d2f_du2 = self._eval_switch_profile(u)
+        if s_sw < active_len:
+            f, _, _ = self._eval_switch_profile(u)
             d_ref = self._switch_d0 + delta_d * f
-            dd_ds = (delta_d / self.switch_length_m) * df_du
-            d2d_ds2 = (delta_d / (self.switch_length_m * self.switch_length_m)) * d2f_du2
+        else:
+            d_ref = self._switch_target_d
+
+        s_lead = s_sw + max(0.0, self._ekf_v) * self.switch_lead_s
+        if s_lead < active_len:
+            u_lead = max(0.0, min(1.0, s_lead / active_len))
+            _, df_du, d2f_du2 = self._eval_switch_profile(u_lead)
+            dd_ds = (delta_d / active_len) * df_du
+            d2d_ds2 = (delta_d / (active_len * active_len)) * d2f_du2
             psi_ref = math.atan(dd_ds)
             kappa_ref = d2d_ds2 / ((1.0 + dd_ds * dd_ds) ** 1.5)
         else:
-            d_ref = self._switch_target_d
             psi_ref = 0.0
             kappa_ref = 0.0
 
@@ -866,9 +1072,10 @@ class ControlNode(Node):
             ):
                 cam_agrees = True
                 if u >= self.switch_blend_start_u:
+                    blend_end_u = max(self.switch_blend_start_u + 0.10, 0.86)
                     alpha = min(
                         1.0,
-                        (u - self.switch_blend_start_u) / max(1e-3, 1.0 - self.switch_blend_start_u),
+                        (u - self.switch_blend_start_u) / max(1e-3, blend_end_u - self.switch_blend_start_u),
                     )
                     d_est = (1.0 - alpha) * d_sw + alpha * d_cam
                     psi_est = _wrap_angle((1.0 - alpha) * psi_rel + alpha * psi_cam)
@@ -889,7 +1096,11 @@ class ControlNode(Node):
                 ControlState.LANE_SETTLE,
                 f'#{self._switch_count} entered lane {self.active_lane:+d} (s_sw={s_sw:.2f}m, e_y={e_y:+.3f}m)',
             )
-            v_settle_cap = min(v_finish_cap, self.v_cruise, max(self.v_switch, 0.25))
+            v_settle_cap = (
+                v_finish_cap
+                if (abs(e_y) <= 0.035 and abs(e_psi) <= 0.07)
+                else min(v_finish_cap, self.v_cruise, max(self.v_switch, 0.25))
+            )
             v_target, w_target = self._compute_stanley_cmd(e_y, e_psi, v_settle_cap)
             v_next, w_next = self._slew_limit(v_target, w_target, dt)
             self._publish_cmd(v_next, w_next)
@@ -907,12 +1118,8 @@ class ControlNode(Node):
         )
         w_target = w_ff + w_fb
 
-        v_sw_eff = min(self.v_switch, self.v_cruise)
-        if s_sw >= self.switch_length_m:
-            # Creep gently while waiting for target-lane camera confirmation
-            v_target = min(v_sw_eff, 0.15, v_finish_cap)
-        else:
-            v_target = min(v_sw_eff, v_finish_cap)
+        v_sw_eff = min(self._active_v_switch, self.v_cruise)
+        v_target = min(v_sw_eff, v_finish_cap)
 
         v_next, w_next = self._slew_limit(v_target, w_target, dt)
         self._publish_cmd(v_next, w_next)
@@ -927,11 +1134,35 @@ class ControlNode(Node):
         d_rem: float,
         v_finish_cap: float,
     ) -> None:
-        # Obstacle detected in the newly entered target lane while settling -> emergency stop
+        settle_elapsed = now_s - self._settle_start_t
+        settle_dist = self._s_traveled - self._settle_start_s
+
+        # Obstacle detected while settling:
+        #   - If close (< target_lane_blocked_dist_m) or the robot has not yet
+        #     established itself in the newly entered lane, treat as a genuinely
+        #     blocked target lane -> EMERGENCY_STOP.
+        #   - Otherwise (e.g., the NEXT downrange obstacle ~1 m ahead appears
+        #     before micro-settling finishes), cleanly initiate the next switch.
         if self._obs_msg is not None and self._obs_msg.detected:
+            obs_dist = self._obs_msg.dist_m
+            can_switch_next = (
+                math.isfinite(obs_dist)
+                and obs_dist >= self.target_lane_blocked_dist_m
+                and settle_dist >= self.settle_dist_m
+                and settle_elapsed >= self.settle_min_time_s
+                and conf >= self.min_confidence
+                and abs(e_y) <= 0.06
+                and abs(e_psi) <= 0.14
+                and d_rem >= self.min_switch_remaining_dist_m
+                and self._lane_valid_ever
+            )
+            if can_switch_next:
+                self._begin_switch_initiate(now_s, e_y, e_psi, conf)
+                self._step_switch_initiate(now_s, dt, v_finish_cap)
+                return
             self._latch_stop(
                 ControlState.EMERGENCY_STOP,
-                f'obstacle in target lane during settle ({self._obs_msg.dist_m:.2f} m)',
+                f'obstacle in target lane during settle ({obs_dist:.2f} m)',
                 dt,
             )
             return
@@ -950,7 +1181,6 @@ class ControlNode(Node):
             return
 
         # Bounded settle timeout
-        settle_elapsed = now_s - self._settle_start_t
         if settle_elapsed > self.max_settle_time_s:
             self._latch_stop(
                 ControlState.SAFE_STOP,
@@ -979,7 +1209,6 @@ class ControlNode(Node):
 
         # Track new lane centerline cleanly
         self._coast_heading_ref = _wrap_angle(self._ekf_yaw + e_psi)
-        settle_dist = self._s_traveled - self._settle_start_s
         if (
             settle_dist >= self.settle_dist_m
             and settle_elapsed >= self.settle_min_time_s
@@ -992,7 +1221,11 @@ class ControlNode(Node):
             )
             v_target, w_target = self._compute_stanley_cmd(e_y, e_psi, v_finish_cap)
         else:
-            v_settle_cap = min(v_finish_cap, self.v_cruise, max(self.v_switch, 0.25))
+            v_settle_cap = (
+                v_finish_cap
+                if (abs(e_y) <= 0.035 and abs(e_psi) <= 0.07)
+                else min(v_finish_cap, self.v_cruise, max(self.v_switch, 0.25))
+            )
             v_target, w_target = self._compute_stanley_cmd(e_y, e_psi, v_settle_cap)
 
         v_next, w_next = self._slew_limit(v_target, w_target, dt)

@@ -50,6 +50,14 @@ MCT443s-AMR-Project/
 
 ---
 
+## Verified Physical Hardware Performance (Raspberry Pi 4 + ESP32 · 8.0 m Practice Track · 0 Collisions)
+
+| Task & Profile | Best 8.0 m Time | Projected 10.0 m | Lateral `e_y` RMSE | Obstacle Clearance | Report |
+|---|---:|---:|---:|---:|---|
+| **Task 1 · Safe Mode** (`0.55 m/s`) | `15.0 s` | `~18.6 s` | `0.67 cm` (`0` touches) | `49.0 cm` (E-stop) | [Task 1 Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) |
+| **Task 1 · Fast Mode** (`0.72–0.75 m/s`) | **`11.5–12.0 s`** | **`~14.5 s`** | `0.86–1.23 cm` (`0` touches) | `21.8 cm` (E-stop @ `0.72 m/s`) | [Task 1 Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) |
+| **Task 2 · Fast Mode** (`0.74 / 0.58 m/s`, 2× `40 cm` obs) | **`13.58–13.75 s`** *(both R & L)* | **`~16.3–16.6 s`** | **`0.84–0.98 cm`** post-switch | **`0.55–0.86 m`** (`0` hits) | [Task 2 Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) |
+
 ## Verified Simulation Performance (Gazebo Harmonic · 4× GA25-370 · 0 Tape Touches · 0 Collisions)
 
 | Profile | Best Task 1 (10 m) | Best Task 2 (10 m + 2 Obs) | Combined Best | Outer Tape Touches | Min Obstacle Clearance |
@@ -66,8 +74,9 @@ See [Simulation Results, Plots & 3-Run Benchmarks](docs/simulation/SIMULATION_RE
 | Topic | Message Type | Rate | Publisher (Real / Sim) | Subscriber |
 |---|---|---|---|---|
 | `/camera/image_raw` | `sensor_msgs/msg/Image` | 30 Hz | `camera_ros` / `ros_gz_bridge` | `lane_node` |
-| `/task/active_lane` | `std_msgs/msg/Int8` (`+1` R / `-1` L) | 20 Hz | `control_node` | `lane_node`, `env_viz_node` |
+| `/task/active_lane` | `std_msgs/msg/Int8` (`0` Auto / `+1` R / `-1` L) | 20 Hz | `control_node` | `lane_node`, `env_viz_node` |
 | `/perception/lane_state` | `amr_interfaces/msg/LaneState` | 30 Hz | `lane_node` | `control_node`, `env_viz_node` |
+| `/perception/detected_lane` | `std_msgs/msg/Int8` (`+1` R / `-1` L / `0`) | 30 Hz *(startup only)* | `lane_node` | `control_node` |
 | `/tof/range` | `sensor_msgs/msg/Range` | 30–50 Hz | `tof_calib_node` / `ros_gz_bridge` | `obstacle_node`, RViz2 |
 | `/perception/obstacle_state` | `amr_interfaces/msg/ObstacleState` | 25 Hz | `obstacle_node` | `control_node`, `env_viz_node` |
 | `/wheel/odom_raw` & `/imu/data_raw` | `nav_msgs/msg/Odometry`, `sensor_msgs/msg/Imu` | 50 Hz | `encoder_filter_node` & `esp32_bridge_node` / `ros_gz_bridge` | `ekf_filter_node` |
@@ -78,7 +87,9 @@ See [Simulation Results, Plots & 3-Run Benchmarks](docs/simulation/SIMULATION_RE
 ### ESP32 ↔ Raspberry Pi 4 USB Serial Protocol (230400 baud, XOR Checksum `*XX`)
 ```text
 RPi 4 -> ESP32 (50 Hz): CMD,<v_mps>,<w_radps>,<estop_flag>*<XX>
-ESP32 -> RPi 4 (50 Hz): TEL,<t_ms>,<vL>,<vR>,<ticksL>,<ticksR>,<yaw>,<gz>,<ax>,<tof_mm>[,<ay>,<az>,<gx>,<gy>]*<XX>
+RPi 4 -> ESP32 (bench): MTEST,<ch_1_to_4>,<cmd_int>,<duration_ms>,<apply_sign>*<XX>
+ESP32 -> RPi 4 (50 Hz): TEL,<t_ms>,<vL>,<vR>,<ticksL>,<ticksR>,<yaw>,<gz>,<ax>,<tof_mm>[,<ay>,<az>,<gx>,<gy>[,<tM1>,<tM2>,<tM3>,<tM4>,<vM1>,<vM2>,<vM3>,<vM4>]]*<XX>
+Motor Channel Mapping:  M1=RL (Rear Left), M2=RR (Rear Right), M3=FL (Front Left), M4=FR (Front Right) | LEFT=M1,M3 | RIGHT=M2,M4
 Safety Watchdog:        If no valid CMD packet received for > 300 ms -> all 4 motors = 0 (hard brake)
 ```
 
@@ -139,12 +150,13 @@ ros2 launch amr_sim sim.launch.py task:=1 mode:=safe spawn_y:=0.03 spawn_yaw:=-0
 touch ~/MCT443s-AMR-Project/ros2_ws/src/amr_sim/COLCON_IGNORE
 cd ~/MCT443s-AMR-Project/ros2_ws && colcon build --symlink-install
 source install/setup.bash
-# Task 1 (safe mode first!)
+# Task 1 (safe mode first, then fast mode)
 ros2 launch amr_robot real.launch.py mode:=safe
-# Task 2 (enable lane switching + ToF trigger distances)
-ros2 launch amr_robot real.launch.py mode:=safe enable_lane_switch:=true obstacle_detect_dist_m:=0.85 obstacle_clear_dist_m:=1.00
+ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=false target_distance_m:=10.02
+# Task 2 (hardware-validated fast mode; active_lane:=0 auto-detects R/L from 3-tape BEV, or set 1 / -1 explicitly)
+ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true target_distance_m:=10.02 active_lane:=0 obstacle_detect_dist_m:=1.08 obstacle_clear_dist_m:=1.28
 ```
-- **ESP32 Firmware:** Flash `esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino` via Arduino IDE (see [esp32_firmware/README.md](esp32_firmware/README.md)).
+- **ESP32 Firmware:** Flash `esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino` via Arduino IDE or `arduino-cli` on Pi (see [esp32_firmware/README.md](esp32_firmware/README.md)).
 - **Hardware Calibration Checklist (Camera, IMU, ToF, Encoders):** See [hardware/README.md](hardware/README.md).
-- **Documentation & Validation:** [Complete Run Manual](docs/RUN_MANUAL.md) · [Hardware GUI Calibration Guide](docs/HW_GUI_CALIBRATION_GUIDE.md) · [Arabic Viva Guide (PDF)](docs/MCT443s_AMR_Complete_Guide_Arabic.pdf) · [MATHEMATICAL_MODELING_AND_ARCHITECTURE.md](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md) · [SIMULATION_RESULTS_AND_ANALYSIS.md](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) · [VALIDATION_REPORT.md](docs/urdf/VALIDATION_REPORT.md)
+- **Documentation & Validation:** [Complete Run Manual](docs/RUN_MANUAL.md) · [Hardware GUI Calibration Guide](docs/HW_GUI_CALIBRATION_GUIDE.md) · [Task 1 Hardware Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) · [Task 2 Hardware Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) · [Arabic Viva Guide (PDF)](docs/MCT443s_AMR_Complete_Guide_Arabic.pdf) · [MATHEMATICAL_MODELING_AND_ARCHITECTURE.md](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md) · [SIMULATION_RESULTS_AND_ANALYSIS.md](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) · [VALIDATION_REPORT.md](docs/urdf/VALIDATION_REPORT.md)
 - **MATLAB/Simulink Bonus:** See [matlab_simulink/README.md](matlab_simulink/README.md).

@@ -2,6 +2,7 @@
 
 ## 1. Adopted Mechanical & Electrical Platform (`Assem2.SLDASM`)
 - **Drivetrain:** 4WD skid-steer with **4× GA25-370 (12V, 250 RPM, 1:34, 1500 PPR)** DC gearmotors driven by Hiwonder 4-Ch SA8870C (`0x34`), fitted with **4× 30 mm brass hex couplers** and **85 mm rubber studded wheels** (`84 mm` loaded effective OD).
+  - **Confirmed Final Motor Channel Mapping** *(front = camera-facing direction)*: `M1 = Rear Left (RL)`, `M2 = Rear Right (RR)`, `M3 = Front Left (FL)`, `M4 = Front Right (FR)` (`LEFT = M1 & M3`, `RIGHT = M2 & M4`, `FRONT = M3 & M4`, `REAR = M1 & M2`).
 - **Envelope & Compliance:** `38.5 cm (L) × 29.5 cm (W) × 24.15 cm (H)` (`29.5 cm ≤ 30.0 cm` limit), wheelbase `18.0 cm`, wheel separation `25.7 cm`, ground clearance `2.15 cm`, estimated mass `3.553 kg`.
 - **Sensors & Mounts:**
   - **OV5647 5MP 130° CSI Camera** in adjustable indexed tilt bracket (`30°` downward default, `z = 20.38 cm`).

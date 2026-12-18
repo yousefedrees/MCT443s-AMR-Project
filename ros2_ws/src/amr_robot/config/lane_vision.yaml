@@ -20,9 +20,9 @@ lane_node:
     camera_tilt_deg: 30.0        # Downward camera pitch angle [deg]
 
     # --- Bird's-Eye View (BEV) Ground-Plane ROI ---
-    bev_x_min_m: 0.27            # Near ground cutoff ahead of base_footprint [m]
+    bev_x_min_m: 0.31            # Near ground cutoff ahead of base_footprint [m] (crops blue front bumper & ToF mount)
     bev_x_max_m: 1.47            # Far ground cutoff ahead of base_footprint [m]
-    bev_y_half_m: 0.80           # Half-width of BEV corridor (+/-0.80 m = 1.60 m)
+    bev_y_half_m: 0.36           # Half-width of BEV corridor (+/-0.36 m = 0.72 m; crops hallway baseboards)
     bev_resolution_m_per_px: 0.005  # 5 mm/px -> 320 x 240 BEV grid
 
     # --- Black-Tape Segmentation Thresholds (tune here for hall lighting/glare) ---
@@ -48,7 +48,7 @@ lane_node:
     # --- Track Geometry & Active Lane Tracking ---
     lane_width_m: 0.40           # Nominal center-to-center black-tape lane width [m]
     lane_width_tol_m: 0.12       # Acceptable +/- tolerance around nominal lane width [m]
-    track_lanes: 0               # 0 = auto (1-lane or 2-lane), 1 = force 1-lane, 2 = force 2-lane
+    track_lanes: 1               # 1 = Task 1 single 40 cm lane (prevents hallway walls mimicking 2nd lane)
     eval_x_m: 0.0                # Longitudinal X [m] where e_y is evaluated (0.0 = base_footprint)
     ema_alpha: 0.75              # Temporal smoothing factor in (0, 1]; 1.0 = no smoothing
     lost_timeout_s: 0.5          # Seconds after which lost lock resets e_y/e_psi to 0.0

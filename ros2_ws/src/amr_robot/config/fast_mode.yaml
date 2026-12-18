@@ -6,7 +6,7 @@ control_node:
     mode: "fast"
     control_rate_hz: 50.0
     active_lane_rate_hz: 20.0
-    active_lane: 1
+    active_lane: 0                   # 0 = auto-detect in Task 2 (defaults to +1 in Task 1), +1 = Right, -1 = Left
     enable_lane_switch: false        # Disabled for Task 1; enabled via launch for Task 2
 
     # Topic interfaces (NO silent fallback to raw odometry)
@@ -17,36 +17,38 @@ control_node:
     obstacle_topic: "/perception/obstacle_state"
 
     # Course completion parameters
-    target_distance_m: 10.05         # Cleanly crosses the 10.0 m finish line
+    target_distance_m: 10.02         # 10.0 m competition finish line (crosses at 100% full speed, brakes immediately after)
     finish_stop_tol_m: 0.02
     finish_coast_zone_m: 0.70
-    finish_decel_m_s2: 1.85          # Smooth braking within Gazebo -2.0 m/s^2 limit
+    finish_decel_m_s2: 1.85
+    brake_after_target: true         # Cross target_distance_m at 100% full speed, initiate brake immediately after
 
-    # Linear velocity profile (within GA25-370 12V 250 RPM loaded envelope + turning headroom)
-    v_cruise: 0.95                   # Sustained loaded straightaway cruise [m/s] (~216 RPM)
-    v_min: 0.22
-    v_switch: 0.60                   # Fast, critically-damped S-curve lane-switch speed [m/s]
-    speed_scale_ey: 4.5
-    speed_scale_epsi: 1.5
+    # Linear velocity profile (hardware-validated Run #15: 13.72 s over 8 m w/ 2x 40 cm obstacles,
+    # 0.66 m / 0.64 m ToF clearance, +0.7 cm switch overshoot, 0.98 cm post-switch e_y RMSE, 0 hits, 0 tape touches)
+    v_cruise: 0.74                   # Max unsaturated floor cruise speed with full steering authority
+    v_min: 0.12
+    v_switch: 0.58                   # Smooth zero-overshoot S-curve switch speed (2.42-2.46 s symmetric switches)
+    speed_scale_ey: 1.5
+    speed_scale_epsi: 0.6
 
-    # Stanley-inspired lateral & heading controller gains (tuned for 0.95 m/s stability)
-    k_psi: 2.3
-    k_e: 2.6
-    k_w: 1.3
+    # Stanley-inspired lateral & heading controller gains (critically damped with ESP32 50 Hz gyro-lead loop)
+    k_psi: 2.5
+    k_e: 2.4
+    k_w: 1.0
     k_soft: 0.15
-    k_d_yaw: 0.22
+    k_d_yaw: 0.38
     k_psi_coast: 2.2
 
-    # Kinematic & dynamic command limits (strictly within GA25-370 & Gazebo DiffDrive caps)
-    max_lin_accel: 1.80
+    # Kinematic & dynamic command limits
+    max_lin_accel: 2.60
     max_lin_decel: 2.00
-    max_ang_accel: 3.50
-    max_ang_vel: 3.00
+    max_ang_accel: 6.50
+    max_ang_vel: 2.20
 
     # Safety monitoring thresholds
     min_confidence: 0.30
-    confidence_grace_s: 0.20
-    lane_timeout_s: 0.30
+    confidence_grace_s: 0.25
+    lane_timeout_s: 1.00             # Immune to brief RPi 4 OpenCV/camera scheduling jitter blips
     odom_timeout_s: 0.25
     raw_odom_timeout_s: 0.25
     raw_imu_timeout_s: 0.25
@@ -57,31 +59,33 @@ control_node:
     max_ekf_wz_cov: 0.02
     check_cmd_vel_conflicts: true
 
-    # Task 2 autonomous lane-switching parameters (tuned for minimal overshoot + high clearance)
+    # Task 2 autonomous lane-switching parameters (Run #13 hardware-validated vs 0.40 m wide obstacles)
     lane_width_m: 0.40
-    switch_length_m: 1.36            # Compact critically-damped S-curve length [m]
-    switch_profile_skew: 1.36        # Early obstacle clearance + flat zero-overshoot entry
-    switch_initiate_hold_s: 0.05     # Minimal pre-brake hold for maximum obstacle clearance [s]
-    switch_ff_scale: 1.22            # 4WD skid-steer ICR curvature feedforward compensation
-    k_psi_switch: 5.6                # High heading tracking gain (prevents yaw overshoot past psi_ref)
-    k_e_switch: 2.1                  # Critically damped lateral gain (no entry over-steering)
-    k_w_switch: 1.5
-    k_d_yaw_switch: 0.20
-    switch_blend_start_u: 0.55       # Early EKF->camera blending pulls robot dead-center before u=1
+    switch_length_m: 1.18            # Smooth car-like S-curve length (~2.35-2.60 s switches)
+    switch_profile_skew: 1.35        # Smooth early clearance + flat exit (dy = -39.6 / +40.5 cm)
+    switch_initiate_hold_s: 0.02     # Minimal 1-tick pre-switch lane flip hold [s]
+    switch_ff_scale: 1.02            # Calibrated feedforward with ESP32 b_eff=0.4289 m & gyro-lead loop
+    switch_lead_s: 0.05              # Light counter-steer lead for clean exit alignment
+    adaptive_switch_plan: false      # Keep full 0.58 m/s switch speed (pair with obstacle_detect_dist_m:=1.08)
+    k_psi_switch: 2.2                # Smooth heading tracking during SWITCH_TRANSITION (no jerky snap)
+    k_e_switch: 1.5                  # Lateral gain during SWITCH_TRANSITION
+    k_w_switch: 1.0
+    k_d_yaw_switch: 0.42             # Critically damped exit yaw damping
+    switch_blend_start_u: 0.50       # Early EKF->camera handover (cancels ~6 cm 4WD lateral skid-slip)
     switch_blend_min_conf: 0.45
-    switch_cam_agree_m: 0.12
+    switch_cam_agree_m: 0.18         # Tolerates 4WD skid-slip offset during early camera lock
     switch_complete_min_conf: 0.45
     switch_complete_ey_tol: 0.08
-    switch_complete_epsi_tol: 0.18
+    switch_complete_epsi_tol: 0.16   # Crisp target-lane heading alignment before entering LANE_SETTLE
     switch_lane_loss_timeout_s: 1.20
-    max_switch_time_s: 10.0
-    max_switch_overshoot_m: 0.55
-    hard_estop_dist_m: 0.38
+    max_switch_time_s: 12.0
+    max_switch_overshoot_m: 0.65
+    hard_estop_dist_m: 0.0           # Disabled in Task 2 only for tight grazing passes (Task 1 E-stop untouched!)
     target_lane_check_lat_m: 0.18
-    target_lane_blocked_dist_m: 0.75
+    target_lane_blocked_dist_m: 0.35 # Tight-corridor safe blocked-target-lane E-stop [m]
     min_switch_remaining_dist_m: 0.80
-    settle_dist_m: 0.22              # Fast settle verification before re-accelerating to v_cruise
-    settle_min_time_s: 0.20
+    settle_dist_m: 0.18              # Fast settle verification before re-arming LANE_FOLLOW
+    settle_min_time_s: 0.18
     max_settle_time_s: 6.0
     settle_ey_tol: 0.035
-    settle_epsi_tol: 0.07
+    settle_epsi_tol: 0.07            # Clean heading tolerance (4.0 deg) avoids hanging in LANE_SETTLE

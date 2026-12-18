@@ -91,10 +91,13 @@ In the **top bar** of `hw_gui`:
    - `ToF Raw` & `ToF Calibrated`: reads `Clear (> 1.2 m)` in open air; hold your hand ~30 cm in front of the VL53L0X lens and verify both drop smoothly to ~`0.30–0.34 m` (raw) and ~`0.28–0.31 m` (calibrated).
 7. **Verify IMU Yaw Sign:** Gently twist the robot counter-clockwise (CCW, looking from above).
    - **Pass:** `IMU Gyro gz (+CCW)` goes **positive (`+`)**. If negative, flip the gyro Z sign in ESP32 firmware before proceeding.
-8. **Verify Motor & Encoder Polarity (Wheels Still Lifted!):**
+8. **Verify Individual Motor Mapping & Encoder Polarity (Wheels Still Lifted!):**
+   - Confirmed final hardware mapping *(front = camera-facing direction)*: **`M1 = Rear Left (RL)`**, **`M2 = Rear Right (RR)`**, **`M3 = Front Left (FL)`**, **`M4 = Front Right (FR)`** (`LEFT = M1 & M3`, `RIGHT = M2 & M4`).
    - Check **`[x] ARM Bench Teleop`** (yellow warning checkbox) and wait ~1 s until the status line below the pad turns green: **`Teleop: ARMED [1 sub (CONNECTED)]`**.
-   - Leave `Linear v: 0.20 m/s` and `Angular ω: 0.80 rad/s` *(optionally check `Latch mode` to click-to-drive instead of holding the button)*.
-   - Hold each button briefly (`~1 s`) and verify **both** physical wheel rotation AND live encoder telemetry:
+   - First use the **Individual Motor Bench Diagnostics** panel (`+Fwd` / `-Rev` 600 ms low-speed pulses) on each of `M1 (RL)`, `M2 (RR)`, `M3 (FL)`, `M4 (FR)` and verify:
+     1. Only the expected physical wheel spins, and `+Fwd` spins it **forward** (`+X`).
+     2. Only the corresponding joint card (`M1 RL`, `M2 RR`, `M3 FL`, `M4 FR`) updates with **positive** velocity and revolution count for `+Fwd`.
+   - Next, leave `Linear v: 0.20 m/s` and `Angular ω: 0.80 rad/s` *(optionally check `Latch mode` to click-to-drive instead of holding the button)* and test combined commands:
 
    | Button Held | Physical Wheels Must Do | Expected Telemetry |
    |---|---|---|

@@ -74,6 +74,8 @@ class LaneNode(Node):
 
         # Active target lane (+1 = Right lane, -1 = Left lane)
         self.active_lane: int = 1
+        self._lane_initialized: bool = False
+        self._auto_detect_mode: bool = False
         self.expected_ey: float = 0.0
         self.switch_transition_active: bool = False
         self.switch_start_wall_s: float = 0.0
@@ -118,6 +120,7 @@ class LaneNode(Node):
         self.create_subscription(Int8, '/task/active_lane', self._lane_cb, 10)
 
         self.lane_pub = self.create_publisher(LaneState, '/perception/lane_state', 10)
+        self.detected_lane_pub = self.create_publisher(Int8, '/perception/detected_lane', 10)
         self.debug_pub = self.create_publisher(Image, '/perception/debug_image', sensor_qos)
         self.debug_compressed_pub = self.create_publisher(
             CompressedImage, '/perception/debug_image/compressed', sensor_qos
@@ -145,6 +148,7 @@ class LaneNode(Node):
         self.declare_parameter('bev_x_min_m', 0.27)
         self.declare_parameter('bev_x_max_m', 1.47)
         self.declare_parameter('bev_y_half_m', 0.80)
+        self.declare_parameter('auto_detect_bev_y_half_m', 0.78)
         self.declare_parameter('bev_resolution_m_per_px', 0.005)
 
         self.declare_parameter('adaptive_block_size', 31)
@@ -186,6 +190,7 @@ class LaneNode(Node):
         self.bev_x_min_m = float(self.get_parameter('bev_x_min_m').value)
         self.bev_x_max_m = float(self.get_parameter('bev_x_max_m').value)
         self.bev_y_half_m = float(self.get_parameter('bev_y_half_m').value)
+        self.auto_detect_bev_y_half_m = float(self.get_parameter('auto_detect_bev_y_half_m').value)
         self.bev_res = float(self.get_parameter('bev_resolution_m_per_px').value)
 
         blk = int(self.get_parameter('adaptive_block_size').value)
@@ -306,6 +311,12 @@ class LaneNode(Node):
                 f'cx={k_arr[0, 2]:.1f}, cy={k_arr[1, 2]:.1f}, D_len={len(d_arr)}).'
             )
 
+    @property
+    def _active_bev_y_half_m(self) -> float:
+        if self._auto_detect_mode and self.track_lanes != 1:
+            return max(self.bev_y_half_m, self.auto_detect_bev_y_half_m)
+        return self.bev_y_half_m
+
     def _build_bev_lut(self, img_h: int, img_w: int) -> None:
         """Precompute single-pass (Undistort + Metric Ground-Plane BEV) remap tables."""
         if self.cam_matrix is None:
@@ -319,7 +330,8 @@ class LaneNode(Node):
         k_mat = self.cam_matrix
         d_vec = self.dist_coeffs if self.dist_coeffs is not None else np.zeros((5, 1), dtype=np.float64)
 
-        self.bev_w = max(32, int(round((2.0 * self.bev_y_half_m) / self.bev_res)))
+        y_half = self._active_bev_y_half_m
+        self.bev_w = max(32, int(round((2.0 * y_half) / self.bev_res)))
         self.bev_h = max(32, int(round((self.bev_x_max_m - self.bev_x_min_m) / self.bev_res)))
 
         # Metric ground-plane coordinates in base_footprint (+X forward, +Y left, Z = 0):
@@ -328,7 +340,7 @@ class LaneNode(Node):
         #   col 0        -> +Y_half (left of BEV)
         #   col bev_w-1  -> -Y_half (right of BEV)
         x_coords = self.bev_x_max_m - (np.arange(self.bev_h, dtype=np.float64) + 0.5) * self.bev_res
-        y_coords = self.bev_y_half_m - (np.arange(self.bev_w, dtype=np.float64) + 0.5) * self.bev_res
+        y_coords = y_half - (np.arange(self.bev_w, dtype=np.float64) + 0.5) * self.bev_res
         grid_x, grid_y = np.meshgrid(x_coords, y_coords, indexing='ij')
 
         pts_opt, z_opt = self._ground_to_optical(grid_x, grid_y)
@@ -368,7 +380,7 @@ class LaneNode(Node):
             dtype=np.float64,
         )
         corners_y = np.array(
-            [self.bev_y_half_m, -self.bev_y_half_m, -self.bev_y_half_m, self.bev_y_half_m],
+            [y_half, -y_half, -y_half, y_half],
             dtype=np.float64,
         )
         c_opt, _ = self._ground_to_optical(corners_x, corners_y)
@@ -407,7 +419,30 @@ class LaneNode(Node):
     # ROS 2 Callbacks
     # ------------------------------------------------------------------
     def _lane_cb(self, msg: Int8) -> None:
-        new_lane = 1 if int(msg.data) >= 0 else -1
+        raw_val = int(msg.data)
+        if raw_val == 0:
+            # Startup auto-detect request from control_node: widen BEV until +1/-1 is locked.
+            if self.track_lanes != 1 and not self._auto_detect_mode:
+                self._auto_detect_mode = True
+                self.lut_dirty = True
+                self.get_logger().info(
+                    f'Auto-detecting starting lane (wide BEV Y=+/-{self._active_bev_y_half_m:.2f} m)...'
+                )
+            return
+        new_lane = 1 if raw_val > 0 else -1
+        if self._auto_detect_mode:
+            self._auto_detect_mode = False
+            self.lut_dirty = True
+            self.filt_ey = None
+            self.filt_epsi = None
+        if not self._lane_initialized:
+            # First /task/active_lane message establishes initial starting lane without a fake switch shift.
+            self._lane_initialized = True
+            self.active_lane = new_lane
+            self.get_logger().info(
+                f'Initial active lane set to {"RIGHT (+1)" if new_lane > 0 else "LEFT (-1)"}.'
+            )
+            return
         if new_lane != self.active_lane:
             # Shift expected lateral target instantaneously by +/- lane_width_m:
             #   Right (+1) -> Left (-1): target shifts +lane_width_m (to robot's LEFT)
@@ -457,6 +492,13 @@ class LaneNode(Node):
         out.e_psi = float(e_psi)
         out.confidence = float(confidence)
         self.lane_pub.publish(out)
+
+        # Publish /perception/detected_lane ONLY while stationary startup auto-detect is active
+        # (zero overhead during normal racing or explicit active_lane = +1/-1 runs).
+        if self._auto_detect_mode and self.track_lanes != 1:
+            det_msg = Int8()
+            det_msg.data = self._detect_starting_lane(lines)
+            self.detected_lane_pub.publish(det_msg)
 
         # Publish debug overlay only when enabled & observed (zero overhead in race runs)
         raw_subs = self.debug_pub.get_subscription_count()
@@ -523,11 +565,14 @@ class LaneNode(Node):
             self.last_valid_epsi = e_psi
             self.last_valid_wall_s = now_wall
 
-            # Update tracking prior smoothly when locked
-            if confidence >= 0.70:
+            # Update tracking prior smoothly when locked on a real tape pair (not inferred adjacent offset)
+            if confidence >= 0.70 and not (self.switch_transition_active and abs(e_y) > 0.22):
                 self.expected_ey = 0.7 * e_y + 0.3 * self.expected_ey
                 if self.switch_transition_active and abs(e_y) < 0.16:
                     self.switch_transition_active = False
+            elif self.switch_transition_active:
+                # Decay expected_ey smoothly toward 0 so target lane locks immediately once crossed
+                self.expected_ey *= 0.90
         else:
             if (now_wall - self.last_valid_wall_s) > self.lost_timeout_s:
                 e_y = 0.0
@@ -538,8 +583,9 @@ class LaneNode(Node):
                 e_y = self.last_valid_ey
                 e_psi = self.last_valid_epsi
 
-        if self.switch_transition_active and (now_wall - self.switch_start_wall_s) > 3.0:
+        if self.switch_transition_active and (now_wall - self.switch_start_wall_s) > 1.5:
             self.switch_transition_active = False
+            self.expected_ey = 0.0
 
         return e_y, e_psi, confidence, bev_bgr, tape_mask, lines, active_pair
 
@@ -600,12 +646,13 @@ class LaneNode(Node):
             r_mid = 0.5 * (r_top + r_bot - 1)
             x_m = self.bev_x_max_m - (r_mid + 0.5) * self.bev_res
 
+            y_half = self._active_bev_y_half_m
             detections_y: List[float] = []
             for c0, c1 in zip(starts, ends):
                 run_w = int(c1 - c0 + 1)
                 if min_w_px <= run_w <= max_w_px:
                     c_mid = 0.5 * (c0 + c1)
-                    y_m = self.bev_y_half_m - (c_mid + 0.5) * self.bev_res
+                    y_m = y_half - (c_mid + 0.5) * self.bev_res
                     detections_y.append(float(y_m))
 
             if not detections_y:
@@ -739,6 +786,75 @@ class LaneNode(Node):
         intercept = y_mean - slope * x_mean
         return slope, intercept
 
+    def _detect_starting_lane(self, lines: List[TapeLine]) -> int:
+        """Infer whether robot sits in Right (+1) or Left (-1) lane from a strict 3-tape triplet.
+
+        Requires all 3 tapes to be parallel within 6 deg and cleanly fitted (rmse <= 0.015 m)
+        so raised hallway baseboards / wall edges (which flare diagonally in BEV) are rejected.
+
+        Returns +1 (Right lane: 3rd tape visible to the left at +0.60 m),
+                -1 (Left lane:  3rd tape visible to the right at -0.60 m),
+                 0 (uncertain / ambiguous / fewer than 3 real tapes).
+        """
+        if self.track_lanes == 1 or len(lines) < 3:
+            return 0
+
+        w_nom = self.lane_width_m
+        w_tol = min(self.lane_width_tol_m, 0.10)
+        max_angle_diff = math.radians(6.0)
+        max_triplet_rmse = 0.015
+        best_by_lane: dict[int, float] = {}
+
+        n = len(lines)
+        for i in range(n - 2):
+            l_r = lines[i]
+            if l_r.rmse > max_triplet_rmse:
+                continue
+            ang_r = math.atan(l_r.slope)
+            for j in range(i + 1, n - 1):
+                l_c = lines[j]
+                if l_c.rmse > max_triplet_rmse:
+                    continue
+                d1 = l_c.y_mid - l_r.y_mid
+                if abs(d1 - w_nom) > w_tol:
+                    continue
+                ang_c = math.atan(l_c.slope)
+                if abs(ang_r - ang_c) > max_angle_diff:
+                    continue
+                for k in range(j + 1, n):
+                    l_l = lines[k]
+                    if l_l.rmse > max_triplet_rmse:
+                        continue
+                    d2 = l_l.y_mid - l_c.y_mid
+                    if abs(d2 - w_nom) > w_tol:
+                        continue
+                    ang_l = math.atan(l_l.slope)
+                    if abs(ang_l - ang_c) > max_angle_diff or abs(ang_l - ang_r) > max_angle_diff:
+                        continue
+                    c_right = 0.5 * (l_r.y_eval + l_c.y_eval)
+                    c_left = 0.5 * (l_c.y_eval + l_l.y_eval)
+                    abs_r = abs(c_right)
+                    abs_l = abs(c_left)
+                    center_dist = min(abs_r, abs_l)
+                    if center_dist > 0.16 or abs(abs_r - abs_l) < 0.12:
+                        continue
+                    lane = 1 if abs_r < abs_l else -1
+                    score = (
+                        center_dist
+                        + 0.5 * (abs(d1 - w_nom) + abs(d2 - w_nom))
+                        - 0.002 * float(l_r.n_inliers + l_c.n_inliers + l_l.n_inliers)
+                    )
+                    if lane not in best_by_lane or score < best_by_lane[lane]:
+                        best_by_lane[lane] = score
+
+        if not best_by_lane:
+            return 0
+        if 1 in best_by_lane and -1 in best_by_lane:
+            if abs(best_by_lane[1] - best_by_lane[-1]) < 0.04:
+                return 0
+            return 1 if best_by_lane[1] < best_by_lane[-1] else -1
+        return next(iter(best_by_lane.keys()))
+
     def _select_active_lane(
         self, lines: List[TapeLine], now_wall: float
     ) -> Tuple[float, float, float, Tuple[Optional[TapeLine], Optional[TapeLine]]]:
@@ -765,8 +881,14 @@ class LaneNode(Node):
 
             if best_triplet is not None:
                 l_r, l_c, l_l = best_triplet
-                # Active lane: +1 = Right (l_r, l_c), -1 = Left (l_c, l_l)
-                pair = (l_r, l_c) if self.active_lane >= 0 else (l_c, l_l)
+                # Active lane: +1 = Right (l_r, l_c), -1 = Left (l_c, l_l).
+                # While auto-detecting startup lane, track whichever lane the robot is currently inside.
+                if self._auto_detect_mode:
+                    c_r = 0.5 * (l_r.y_eval + l_c.y_eval)
+                    c_l = 0.5 * (l_c.y_eval + l_l.y_eval)
+                    pair = (l_r, l_c) if abs(c_r) <= abs(c_l) else (l_c, l_l)
+                else:
+                    pair = (l_r, l_c) if self.active_lane >= 0 else (l_c, l_l)
                 e_psi = self._weighted_heading([l_r, l_c, l_l])
                 e_y = 0.5 * (pair[0].y_eval + pair[1].y_eval)
                 spacing_err = abs((pair[1].y_mid - pair[0].y_mid) - w_nom)
@@ -890,7 +1012,7 @@ class LaneNode(Node):
     # Debug Visualization (/perception/debug_image)
     # ------------------------------------------------------------------
     def _metric_to_bev_px(self, x_m: float, y_m: float) -> Tuple[int, int]:
-        col = int(round((self.bev_y_half_m - y_m) / self.bev_res - 0.5))
+        col = int(round((self._active_bev_y_half_m - y_m) / self.bev_res - 0.5))
         row = int(round((self.bev_x_max_m - x_m) / self.bev_res - 0.5))
         return col, row
 

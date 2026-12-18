@@ -17,18 +17,38 @@ def generate_launch_description() -> LaunchDescription:
     use_sim_time = ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
     enable_ekf = LaunchConfiguration('enable_ekf')
     enable_viz = LaunchConfiguration('enable_viz')
-    enable_lane_switch = ParameterValue(LaunchConfiguration('enable_lane_switch'), value_type=bool)
+    enable_lane_switch_raw = LaunchConfiguration('enable_lane_switch')
+    enable_lane_switch = ParameterValue(enable_lane_switch_raw, value_type=bool)
+    target_distance_m = ParameterValue(LaunchConfiguration('target_distance_m'), value_type=float)
+    active_lane = ParameterValue(LaunchConfiguration('active_lane'), value_type=int)
     obstacle_detect_dist_m = ParameterValue(
         LaunchConfiguration('obstacle_detect_dist_m'), value_type=float
     )
     obstacle_clear_dist_m = ParameterValue(
         LaunchConfiguration('obstacle_clear_dist_m'), value_type=float
     )
+    lane_track_lanes = ParameterValue(
+        PythonExpression([
+            "0 if '",
+            enable_lane_switch_raw,
+            "'.strip().lower() in ('true', '1') else 1",
+        ]),
+        value_type=int,
+    )
+    lane_bev_y_half = ParameterValue(
+        PythonExpression([
+            "0.42 if '",
+            enable_lane_switch_raw,
+            "'.strip().lower() in ('true', '1') else 0.36",
+        ]),
+        value_type=float,
+    )
     odom_topic = PythonExpression([
         "'/odometry/filtered' if '",
         enable_ekf,
-        "'.strip().lower() == 'true' else '/wheel/odom_raw'",
+        "'.strip().lower() in ('true', '1') else '/wheel/odom_raw'",
     ])
+    use_ekf_bool = ParameterValue(enable_ekf, value_type=bool)
 
     lane_vision_config = os.path.join(pkg_share, 'config', 'lane_vision.yaml')
     ekf_config = os.path.join(pkg_share, 'config', 'ekf.yaml')
@@ -64,20 +84,37 @@ def generate_launch_description() -> LaunchDescription:
             description='Enable Task 2 autonomous sensor-triggered lane switching in control_node',
         ),
         DeclareLaunchArgument(
+            'target_distance_m',
+            default_value='10.02',
+            description='Course finish distance [m] (e.g., 10.02 competition, 8.00 practice track)',
+        ),
+        DeclareLaunchArgument(
+            'active_lane',
+            default_value='0',
+            description='Initial starting lane (0 = auto-detect in Task 2, +1 = Right lane, -1 = Left lane)',
+        ),
+        DeclareLaunchArgument(
             'obstacle_detect_dist_m',
             default_value='0.60',
-            description='obstacle_node ToF detection distance threshold [m] (0.60 Task 1, 0.85 Task 2)',
+            description='obstacle_node ToF detection distance threshold [m] (0.60 Task 1, 1.08 Task 2 fast)',
         ),
         DeclareLaunchArgument(
             'obstacle_clear_dist_m',
             default_value='0.80',
-            description='obstacle_node ToF clear hysteresis distance [m] (0.80 Task 1, 1.00 Task 2)',
+            description='obstacle_node ToF clear hysteresis distance [m] (0.80 Task 1, 1.28 Task 2 fast)',
         ),
         Node(
             package='amr_robot',
             executable='lane_node',
             name='lane_node',
-            parameters=[lane_vision_config, {'use_sim_time': use_sim_time}],
+            parameters=[
+                lane_vision_config,
+                {
+                    'use_sim_time': use_sim_time,
+                    'track_lanes': lane_track_lanes,
+                    'bev_y_half_m': lane_bev_y_half,
+                },
+            ],
             output='screen',
         ),
         Node(
@@ -108,7 +145,10 @@ def generate_launch_description() -> LaunchDescription:
                 {
                     'use_sim_time': use_sim_time,
                     'enable_lane_switch': enable_lane_switch,
+                    'target_distance_m': target_distance_m,
+                    'active_lane': active_lane,
                     'odom_topic': odom_topic,
+                    'use_ekf': use_ekf_bool,
                 },
             ],
             output='screen',

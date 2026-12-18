@@ -6,8 +6,10 @@
 - **[Complete Arabic Project & Viva Guide (PDF)](MCT443s_AMR_Complete_Guide_Arabic.pdf)** — 17-page illustrated Arabic guide covering the entire project from zero + 22 professor discussion Q&As.
 - **[Mathematical Modeling, Control Design & ROS 2 Architecture](MATHEMATICAL_MODELING_AND_ARCHITECTURE.md)** — Covers Sections 5.1–5.6 and Technical Report Sections 1–8 (4WD skid-steer kinematics, motion equations, URDF mass/inertia budget, perception/BEV math, EKF formulation, Stanley & skewed-cosine S-curve control laws, 9-state FSM, and live Gazebo + RViz2 demo commands).
 - **[Simulation Results, Plots & Performance Analysis](simulation/SIMULATION_RESULTS_AND_ANALYSIS.md)** — Covers Sections 7.1–7.4 and Technical Report Sections 4, 9–11 (3-run competition benchmarks, 5 engineering plots, 3 live BEV camera overlays, EKF vs. raw odometry analysis, and [benchmark_summary.csv](simulation/benchmark_summary.csv)).
+- **[Task 1 Hardware Commissioning & Validation Report](hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md)** — Confirmed 4WD channel remapping (`M1=RL, M2=RR, M3=FL, M4=FR`), full 4-sensor calibration, EKF validation, and physical Task 1 track trials (`0.22–0.75 m/s`, `0` tape touches).
+- **[Task 2 Hardware Optimization & Validation Report](hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md)** — ESP32 50 Hz MPU6050 gyro-lead inner yaw loop, S-curve + early EKF→camera handover, auto-lane detection, and validated both-lane physical runs (`13.58–13.75 s` over `8.0 m` with 2× `40 cm` obstacles, `0` hits, `0.84–0.98 cm` post-switch RMSE).
 - **[CAD & URDF Validation Report](urdf/VALIDATION_REPORT.md)** — SolidWorks `Assem2.SLDASM` dimensions, mass/inertia validation (`3.553 kg`), TF tree, and orthographic/isometric views.
-- **Automated Regression Suite:** `colcon test` (`8/8` passing `pytest` tests across `amr_robot` & `amr_sim`).
+- **Automated Regression Suite:** `colcon test` (`23/23` passing `pytest` tests in `amr_robot` on both Laptop & Pi 4, plus `amr_sim` regression tests).
 - **Hardware Preparation & 4-Sensor Calibration Guide:** See [hardware/README.md](../hardware/README.md).
 
 ## Remaining Final Submission Deliverables (Sections 5.7, 9.3, 9.4)

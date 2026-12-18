@@ -15,28 +15,38 @@ from amr_interfaces.msg import ObstacleState
 class ObstacleFilter:
     """Three-sample median, isolated-spike rejection and hysteresis."""
 
-    def __init__(self, enter=0.60, exit=0.80, spike=0.25):
-        if not 0 < enter < exit or not spike > 0:
-            raise ValueError('Require 0 < enter < exit and spike > 0')
+    def __init__(self, enter=0.60, exit=0.80, spike=0.25, confirm_count=2, confirm_tol=0.12):
+        if not 0 < enter < exit or not spike > 0 or int(confirm_count) < 2:
+            raise ValueError('Require 0 < enter < exit, spike > 0, and confirm_count >= 2')
         self.enter, self.exit, self.spike = enter, exit, spike
+        self.confirm_count = int(confirm_count)
+        self.confirm_tol = min(float(spike), max(0.02, float(confirm_tol)))
         self.reset()
 
     def reset(self):
         self.samples = deque(maxlen=3)
-        self.pending = None
+        self.pending = []
         self.detected = False
 
     def update(self, raw):
-        if len(self.samples) >= 2 and abs(raw - median(self.samples)) > self.spike:
-            # Reject a single abrupt jump, but accept a confirmed step.
-            if self.pending is None or abs(raw - self.pending) > self.spike:
-                self.pending = raw
+        if (
+            len(self.samples) >= 2
+            and abs(raw - median(self.samples)) > self.spike
+            and abs(raw - self.samples[-1]) > self.spike
+        ):
+            # Reject isolated / 50Hz-duplicated 33ms downward ToF glitches (require confirm_count),
+            # while allowing faster upward recovery (2 samples) when turning clear of an obstacle edge.
+            needed = 2 if raw > median(self.samples) else self.confirm_count
+            if not self.pending or abs(raw - self.pending[0]) > self.confirm_tol:
+                self.pending = [raw]
             else:
-                self.samples.clear()
-                self.samples.extend((self.pending, raw))
-                self.pending = None
+                self.pending.append(raw)
+                if len(self.pending) >= needed:
+                    self.samples.clear()
+                    self.samples.extend(self.pending[-3:])
+                    self.pending.clear()
         else:
-            self.pending = None
+            self.pending.clear()
             self.samples.append(raw)
         dist = float(median(self.samples))
         if dist <= self.enter:
@@ -52,11 +62,14 @@ class ObstacleNode(Node):
         self.declare_parameter('detect_distance_m', 0.60)
         self.declare_parameter('clear_distance_m', 0.80)
         self.declare_parameter('spike_threshold_m', 0.25)
+        self.declare_parameter('confirm_samples', 7)
+        self.declare_parameter('confirm_tol_m', 0.18)
         self.declare_parameter('publish_rate_hz', 25.0)
         self.declare_parameter('sensor_timeout_s', 0.25)
         p = lambda name: self.get_parameter(name).value
         self.filter = ObstacleFilter(p('detect_distance_m'), p('clear_distance_m'),
-                                     p('spike_threshold_m'))
+                                     p('spike_threshold_m'), p('confirm_samples'),
+                                     p('confirm_tol_m'))
         self.timeout = p('sensor_timeout_s')
         rate = p('publish_rate_hz')
         if not (isfinite(rate) and rate > 0 and isfinite(self.timeout) and self.timeout > 0):
@@ -76,9 +89,13 @@ class ObstacleNode(Node):
         if not (isfinite(msg.min_range) and isfinite(msg.max_range)
                 and 0 <= msg.min_range < msg.max_range):
             return
-        # REP-117: +inf denotes clear path beyond max_range (sensor healthy, no obstacle).
+        # REP-117:
+        #   +inf denotes clear path beyond max_range (sensor healthy, no obstacle).
+        #   -inf denotes object CLOSER than min_range (imminent collision -> clamp to min_range!).
         if isinf(raw) and raw > 0:
             raw = float(msg.max_range)
+        elif isinf(raw) and raw < 0:
+            raw = float(msg.min_range)
         elif not (isfinite(raw) and msg.min_range <= raw <= msg.max_range and raw > 0):
             return
         now = self.get_clock().now().nanoseconds
