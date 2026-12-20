@@ -39,6 +39,8 @@ def generate_launch_description() -> LaunchDescription:
     encoder_calib_file = LaunchConfiguration('encoder_calib_file')
     obstacle_detect_dist_m = LaunchConfiguration('obstacle_detect_dist_m')
     obstacle_clear_dist_m = LaunchConfiguration('obstacle_clear_dist_m')
+    v_cruise = LaunchConfiguration('v_cruise')
+    v_switch = LaunchConfiguration('v_switch')
 
     bridge_odom_topic = PythonExpression([
         "'/wheel/odom_unfiltered' if '",
@@ -179,6 +181,16 @@ def generate_launch_description() -> LaunchDescription:
             default_value='0.80',
             description='ToF obstacle clear hysteresis threshold [m] (e.g., 0.80 Task 1, 1.00 Task 2)',
         ),
+        DeclareLaunchArgument(
+            'v_cruise',
+            default_value='-1.0',
+            description='Optional cruise speed override [m/s] (<=0 keeps YAML mode default)',
+        ),
+        DeclareLaunchArgument(
+            'v_switch',
+            default_value='-1.0',
+            description='Optional lane-switch speed override [m/s] (<=0 keeps YAML mode default)',
+        ),
         Node(
             package='robot_state_publisher',
             executable='robot_state_publisher',
@@ -256,6 +268,8 @@ def generate_launch_description() -> LaunchDescription:
                 'active_lane': active_lane,
                 'obstacle_detect_dist_m': obstacle_detect_dist_m,
                 'obstacle_clear_dist_m': obstacle_clear_dist_m,
+                'v_cruise': v_cruise,
+                'v_switch': v_switch,
             }.items(),
         ),
     ])

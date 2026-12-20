@@ -69,6 +69,7 @@ def test_obstacle_node_maps_too_close_neg_inf_to_detected():
             rclpy.shutdown()
 
 
+
 def test_encoder_filter_rejects_i2c_spike_and_integrates_rk2():
     f = EncoderOdomFilter(ema_alpha=1.0, zero_vel_deadband_mps=0.005)
     # Steady 0.5 m/s for 1.0 s (50 steps @ 0.02 s)
@@ -305,6 +306,7 @@ def test_esp32_bridge_odometry_joint_states_and_stop_zero_drift():
             rclpy.shutdown()
 
 
+
 def test_skewed_cosine_switch_profile_boundary_conditions():
     # Direct verification of control_node skewed cosine S-curve math
     q = 1.38
@@ -392,6 +394,7 @@ def test_lane_settle_distinguishes_blocked_lane_vs_downrange_next_obstacle():
             rclpy.shutdown()
 
 
+
 def test_lane_node_auto_detect_starting_lane_right_left_and_clutter():
     from amr_robot.lane_node import LaneNode, TapeLine
 
@@ -431,6 +434,21 @@ def test_lane_node_auto_detect_starting_lane_right_left_and_clutter():
         )
         assert node._detect_starting_lane([mk_line(-0.20), mk_line(+0.20), baseboard_noisy]) == 0
 
+        # Real 3-tape track with slight (~2.5 deg) camera-pitch BEV fan-out (-1.7, +3.4, +7.4 deg) -> Right (+1)
+        fanned_r = TapeLine(
+            slope=-0.030, intercept=-0.193, y_mid=-0.220, y_eval=-0.193,
+            n_inliers=18, x_min=0.35, x_max=1.45, rmse=0.005,
+        )
+        fanned_c = TapeLine(
+            slope=+0.059, intercept=+0.192, y_mid=+0.245, y_eval=+0.192,
+            n_inliers=18, x_min=0.35, x_max=1.45, rmse=0.005,
+        )
+        fanned_l = TapeLine(
+            slope=+0.130, intercept=+0.573, y_mid=+0.720, y_eval=+0.573,
+            n_inliers=12, x_min=0.75, x_max=1.45, rmse=0.006,
+        )
+        assert node._detect_starting_lane([fanned_r, fanned_c, fanned_l]) == 1
+
         # Task 1 single-lane mode -> disabled (0)
         node.track_lanes = 1
         assert node._detect_starting_lane([mk_line(-0.20), mk_line(+0.20), mk_line(+0.60)]) == 0
@@ -439,6 +457,7 @@ def test_lane_node_auto_detect_starting_lane_right_left_and_clutter():
     finally:
         if rclpy.ok():
             rclpy.shutdown()
+
 
 
 def test_control_node_auto_lane_voting_and_task1_immediate_fallback():
@@ -486,3 +505,189 @@ def test_control_node_auto_lane_voting_and_task1_immediate_fallback():
     finally:
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def test_control_node_finish_smooth_straight_brake():
+    from rclpy.parameter import Parameter
+    from amr_robot.control_node import ControlNode, ControlState
+
+    rclpy.init()
+    try:
+        node = ControlNode(
+            parameter_overrides=[
+                Parameter('brake_after_target', value=True),
+                Parameter('finish_decel_m_s2', value=1.85),
+                Parameter('max_lin_decel', value=2.0),
+                Parameter('k_psi', value=2.5),
+                Parameter('k_d_yaw', value=0.38),
+            ]
+        )
+        node._state = ControlState.FINISHED
+        node._finish_heading_ref = 0.0
+        node._finish_stopped = False
+        node._cmd_v = 0.74
+        node._cmd_w = 0.0
+        # Simulate slight clockwise yaw kick (-0.08 rad) during finish braking -> must steer CCW (+w)
+        node._ekf_yaw = -0.08
+        node._ekf_w = -0.10
+
+        node._step_finish_brake(0.02)
+        assert 0.69 < node._cmd_v < 0.72, f'Expected smooth decel ramp, got {node._cmd_v}'
+        assert node._cmd_w > 0.0, f'Expected heading-hold counter-steer > 0, got {node._cmd_w}'
+        assert node._finish_stopped is False
+
+        # Step until fully stopped (~0.40 s)
+        for _ in range(25):
+            node._step_finish_brake(0.02)
+        assert node._finish_stopped is True
+        assert node._cmd_v == 0.0 and node._cmd_w == 0.0
+
+        # E-stop during braking ramp must immediately zero velocity
+        node._finish_stopped = False
+        node._cmd_v = 0.60
+        node._sw_estop_latched = True
+        node._step_finish_brake(0.02)
+        assert node._finish_stopped is True
+        assert node._cmd_v == 0.0 and node._cmd_w == 0.0
+
+        rclpy.node.Node.destroy_node(node)
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+
+def test_control_node_finish_coast_latches_on_degrading_tape_stub():
+    from rclpy.parameter import Parameter
+    from amr_interfaces.msg import LaneState, ObstacleState
+    from amr_robot.control_node import ControlNode, ControlState
+
+    rclpy.init()
+    try:
+        node = ControlNode(
+            parameter_overrides=[
+                Parameter('target_distance_m', value=10.02),
+                Parameter('finish_coast_zone_m', value=0.70),
+                Parameter('min_confidence', value=0.30),
+                Parameter('check_cmd_vel_conflicts', value=False),
+                Parameter('require_obstacle_topic', value=False),
+            ]
+        )
+        now_s = node._now_s()
+        node._last_loop_s = now_s - 0.02
+        node._odom_rx_s = now_s
+        node._raw_odom_rx_s = now_s
+        node._raw_imu_rx_s = now_s
+        node._lane_rx_s = now_s
+        node._odom_valid = True
+        node._raw_odom_valid = True
+        node._raw_imu_valid = True
+        node._lane_valid_ever = True
+        node._state = ControlState.LANE_FOLLOW
+        node._s_traveled = 9.55  # inside finish_coast_zone_m (d_rem = 0.47 m)
+        node._ekf_v = 0.70
+        node._ekf_yaw = 0.0
+        node._coast_heading_ref = 0.0
+
+        # Degrading end-of-tape stub (conf=0.55 with bogus e_y=+0.15, e_psi=+0.25) -> MUST enter FINISH_COAST
+        # without corrupting _coast_heading_ref!
+        node._lane_msg = LaneState(e_y=0.15, e_psi=0.25, confidence=0.55)
+        node._control_loop()
+        assert node._state == ControlState.FINISH_COAST
+        assert abs(node._coast_heading_ref) < 1e-6
+
+        # Even if a bogus hallway shadow briefly gives conf=0.80 past the tape, FINISH_COAST stays latched!
+        node._last_loop_s = node._now_s() - 0.02
+        node._lane_msg = LaneState(e_y=-0.18, e_psi=-0.30, confidence=0.80)
+        node._control_loop()
+        assert node._state == ControlState.FINISH_COAST
+
+        rclpy.node.Node.destroy_node(node)
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_goto_pose_controller_5m_and_90deg_turn():
+    from amr_robot.goto_pose_node import GoToPoseController
+
+    ctrl = GoToPoseController()
+    t = 10.0
+    x, y, yaw = 0.0, 0.0, 0.0
+    ctrl.update_odom(x, y, yaw, 0.0, 0.0, t, is_ekf=True)
+    ctrl.update_obstacle(2.0, t)
+    ctrl.zero_origin()
+
+    ok, _ = ctrl.start_goal(
+        x_m=5.0, y_m=0.0, theta_deg=90.0,
+        match_theta=True, relative=True, v_max=0.50, w_max=0.90, now=t,
+    )
+    assert ok is True
+
+    dt = 0.05
+    first_v = None
+    for _ in range(500):
+        t += dt
+        ctrl.update_odom(x, y, yaw, 0.0, 0.0, t, is_ekf=True)
+        ctrl.update_obstacle(2.0, t)
+        v_cmd, w_cmd, active = ctrl.step(t)
+        if first_v is None:
+            first_v = v_cmd
+        x += v_cmd * math.cos(yaw) * dt
+        y += v_cmd * math.sin(yaw) * dt
+        yaw = math.atan2(math.sin(yaw + w_cmd * dt), math.cos(yaw + w_cmd * dt))
+        if not active:
+            break
+
+    # Smooth accel ramp on launch (must not jump instantly to 0.50 m/s on tick 1)
+    assert first_v is not None and first_v < 0.10
+    assert ctrl.active is False
+    assert ctrl.status == 'Reached (x, y, θ)!'
+    assert abs(x - 5.0) <= 0.05
+    assert abs(y) <= 0.02
+    assert abs(math.degrees(yaw) - 90.0) <= 4.0
+
+
+def test_goto_pose_controller_tof_guard_and_watchdog():
+    from amr_robot.goto_pose_node import GoToPoseController
+
+    ctrl = GoToPoseController()
+    t = 20.0
+    ctrl.update_odom(0.0, 0.0, 0.0, 0.0, 0.0, t, is_ekf=True)
+    ctrl.update_obstacle(2.0, t)
+    ctrl.set_tof_guard(True, 0.35)
+
+    ok, _ = ctrl.start_goal(
+        x_m=3.0, y_m=0.0, theta_deg=0.0,
+        match_theta=False, relative=True, v_max=0.40, w_max=0.80, now=t,
+    )
+    assert ok is True
+
+    # Raw 0.03 m motor-inrush spikes must NOT trip when obstacle_node reports clear (2.0 m)
+    for _ in range(4):
+        ctrl.update_tof_raw(0.033)
+    t += 0.05
+    ctrl.update_odom(0.05, 0.0, 0.0, 0.2, 0.0, t, is_ekf=True)
+    ctrl.update_obstacle(2.0, t)
+    v_cmd, _, active = ctrl.step(t)
+    assert active is True and v_cmd > 0.0
+
+    # Real obstacle at 0.28 m from obstacle_node must stop immediately
+    t += 0.05
+    ctrl.update_odom(0.06, 0.0, 0.0, 0.2, 0.0, t, is_ekf=True)
+    ctrl.update_obstacle(0.28, t)
+    v_cmd, w_cmd, active = ctrl.step(t)
+    assert active is False and v_cmd == 0.0 and w_cmd == 0.0
+    assert ctrl.tof_guard_tripped is True
+    assert 'ToF STOP' in ctrl.status
+
+    # Odom watchdog stops cleanly if local EKF stalls > 0.80 s
+    ctrl.update_obstacle(2.0, t)
+    ok, _ = ctrl.start_goal(
+        x_m=2.0, y_m=0.0, theta_deg=0.0,
+        match_theta=False, relative=True, v_max=0.40, w_max=0.80, now=t,
+    )
+    assert ok is True
+    v_cmd, w_cmd, active = ctrl.step(t + 1.0)
+    assert active is False and v_cmd == 0.0 and w_cmd == 0.0
+    assert 'Odom stale' in ctrl.status

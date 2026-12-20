@@ -35,6 +35,8 @@ setup(
             'tof_calib_node = amr_robot.tof_calib_node:main',
             'encoder_filter_node = amr_robot.encoder_filter_node:main',
             'hw_gui = amr_robot.hw_gui:main',
+            'run_gui = amr_robot.run_gui:main',
+            'goto_pose_node = amr_robot.goto_pose_node:main',
         ],
     },
 )

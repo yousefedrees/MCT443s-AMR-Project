@@ -1,8 +1,8 @@
 # MCT443s 4WD Skid-Steer AMR — Task 2 Hardware Optimization & Validation Report
 
-**Date:** 2026-12-18  
+**Date:** 2026-12-18 (Updated 2026-12-20 with Full 10.02 m Competition Track Validation)  
 **Platform:** Raspberry Pi 4 (ROS 2 Jazzy) + ESP32 DevKit (`/dev/ttyUSB0`, 230400 baud) + Hiwonder SA8870C 4-Channel Motor Driver (I2C `0x34`) + 4× GA25-370 (12V, 250 RPM, 1:34, 1500 PPR) + MPU6050 IMU (`0x68`) + VL53L0X ToF (`0x29`) + OV5647 CSI Camera  
-**Scope:** End-to-end physical hardware tuning and validation of **Task 2 (autonomous 2-lane following + ToF-triggered lane switching around two `40 cm` wide obstacles)** on the available **8.0 m** two-lane taped track (competition configs target `10.02 m` with `brake_after_target: true`).
+**Scope:** End-to-end physical hardware tuning and validation of **Task 2 (autonomous 2-lane following + ToF-triggered lane switching around two `40 cm` wide obstacles)** on both the **8.0 m** practice track and the full **10.02 m** competition track (`brake_after_target: true`).
 
 > [!IMPORTANT]
 > **Task 2 Hardware Verdict: PASS (Both Left & Right Starting Lanes)**  
@@ -28,8 +28,13 @@
   - Verified loaded floor top speed ceiling is `~0.74–0.76 m/s`; A/B testing proved `v_cruise = 0.74 m/s, v_switch = 0.58 m/s` (`13.72 s`, `+0.7 cm` overshoot) beats `v_cruise = 0.76 m/s` (`14.00 s`, `+5.6 cm` overshoot) by preserving full differential steering headroom.
   - Raised `lane_timeout_s` to `1.00 s` for immunity to brief RPi 4 OpenCV scheduling jitter.
 - **Automatic Task 2 Starting-Lane Detection ([lane_node.py](../../ros2_ws/src/amr_robot/amr_robot/lane_node.py), [control_node.py](../../ros2_ws/src/amr_robot/amr_robot/control_node.py)):**
-  - With `active_lane:=0` (default in Task 2), `lane_node` temporarily widens BEV to `Y = ±0.78 m` while stationary in `WAIT_SENSORS` and runs a strict 3-tape parallel triplet detector (`≤ 6°` angle agreement, `rmse ≤ 0.015 m` — rejects raised hallway baseboards). Once `control_node` locks 5 consecutive votes (`+1` Right or `-1` Left), `lane_node` immediately returns to the validated `±0.42 m` BEV for zero race-time overhead.
+  - With `active_lane:=0` (default in Task 2), `lane_node` temporarily widens BEV to `Y = ±0.78 m` while stationary in `WAIT_SENSORS` and runs a 3-tape parallel triplet detector hardened for ~2.5° physical camera pitch fan-out (`adjacent angle ≤ 7.0°`, `outer angle ≤ 11.5°`, overlap-midpoint spacing `w_tol = 0.11 m`, `max_triplet_rmse = 0.009 m`, angle-spread + RMSE scoring — rejects raised hallway baseboards). Once `control_node` locks 5 consecutive votes (`~0.90 s`), `lane_node` returns immediately to the validated `±0.42 m` BEV for zero race-time overhead.
   - Explicit overrides `active_lane:=1` (Right) and `active_lane:=-1` (Left) bypass auto-detection completely; Task 1 (`enable_lane_switch:=false`) immediately resolves `active_lane:=0` to `+1` with zero wait.
+- **End-of-Track Straight-Line Finish Coast & Smooth Braking ([control_node.py](../../ros2_ws/src/amr_robot/amr_robot/control_node.py)):**
+  - Inside `finish_coast_zone_m` (last `0.70 m`), once tape confidence drops below `0.70`, `control_node` latches `FINISH_COAST` so degrading end-of-tape stubs never steer or corrupt `_coast_heading_ref`.
+  - After crossing `target_distance_m = 10.02 m` at 100% full speed (`brake_after_target: true`), `_step_finish_brake` smoothly decelerates at `finish_decel_m_s2 = 1.85 m/s²` while actively holding finish heading straight (eliminating hard-stop skidding while keeping full-speed finish times intact and preserving immediate E-STOP override).
+- **Competition Run & Monitor GUI + On-Pi Go-To Pose ([run_gui.py](../../ros2_ws/src/amr_robot/amr_robot/run_gui.py), [goto_pose_node.py](../../ros2_ws/src/amr_robot/amr_robot/goto_pose_node.py)):**
+  - Dedicated `./launch_run_gui.sh` interface with Zero-Wi-Fi-DDS Race Mode, Pre-Run Camera Check, corridor-anchored 2D track & obstacle map, pre-run `v_cruise`/`v_switch` launch overrides, editable Pi IP selector with `ROS_STATIC_PEERS` injection, gated `W/A/S/D` manual bridge, and on-Pi closed-loop `goto_pose_node` (`ALIGN → DRIVE → SETTLE → FINAL_YAW` with directional ToF safety stop; live hardware-validated on a `5.00 m, 0.00 m, +90°` test achieving `1 mm` lateral Y drift across `5.0 m`).
 
 ---
 
@@ -48,8 +53,18 @@ All raw telemetry CSVs are archived in [`docs/hardware_validation/csv/`](csv/).
 | **Run #21** | Right (`+1`) | **Champion Tune + Settle Fix** (Right repeat) | **`14.30 s`** | `2.30 s / 2.46 s` | **`0.75 m / 0.61 m`** | `0.90 s / 1.04 s` | `0.90 cm (2.30 cm)` | **PASS** |
 | **Run #24** | Left (`-1`) | **Champion Tune + Settle Fix** (Late-battery check) | **`14.55 s`** | `2.82 s / 2.48 s` | **`0.86 m / 0.64 m`** | `1.10 s / 1.52 s` | `0.95 cm (1.30 cm)` | **PASS** |
 
-- **Speedup vs. Baseline:** **`-3.94 s` to `-4.11 s`** (`22–23%` faster over `8.0 m` with 2 obstacles; `~16.3–16.6 s` projected over the `10.0 m` competition track on a fresh charged battery).
+- **Speedup vs. Baseline:** **`-3.94 s` to `-4.11 s`** (`22–23%` faster over `8.0 m` with 2 obstacles; **`16.11–16.55 s`** validated on the full `10.02 m` competition track).
 - **Safety & Precision:** **0 obstacle collisions**, **0 outer-tape touches**, `0.84–0.98 cm` post-switch `e_y` RMSE (`±4.25 cm` inner tape clearance).
+
+### 2.1 Full 10.02 m Competition Track Validation (2026-12-20, Auto-Detect Lane `active_lane:=0`)
+
+| Run | Start Lane | Configuration | 10.02 m Time | Auto-Lane Lock | `e_y` RMSE (Max) | Verdict |
+|---|---|---|---:|---:|---:|---|
+| **10 m Run A** | Auto (`R +1`) | Fast (`v_cr=0.74, v_sw=0.58`, Zero-WiFi DDS) | **`16.11 s`** | Locked (`0` retries) | Clean | **PASS** |
+| **10 m Run B** | Auto (`R +1`) | Fast (`v_cr=0.74, v_sw=0.58`, 2× switches) | **`16.25 s`** | Locked | Clean | **PASS** |
+| **10 m Run C** | Auto (`R +1`) | Fast (`v_cr=0.74, v_sw=0.58`, 2× switches) | **`16.55 s`** | **`0.90 s`** | **`0.88 cm (2.55 cm)`** | **PASS** |
+
+*Post-validation competition speed bump:* `fast_mode.yaml` and `run_gui.py` defaults were updated to **`v_cruise = 0.80 m/s` / `v_switch = 0.65 m/s`** (with live pre-run spinbox & CLI `v_cruise:=` / `v_switch:=` overrides available to step up or down on race day without editing YAML).
 
 ---
 
@@ -57,7 +72,7 @@ All raw telemetry CSVs are archived in [`docs/hardware_validation/csv/`](csv/).
 
 | Parameter | Locked Value | Purpose |
 |---|---:|---|
-| `v_cruise` / `v_switch` | `0.74` / `0.58 m/s` | Unsaturated floor cruise + calm zero-overshoot switch speed |
+| `v_cruise` / `v_switch` | `0.80` / `0.65 m/s` *(CLI overridable)* | Competition fast cruise + S-curve switch speed (`0.74/0.58` validated baseline) |
 | `switch_length_m` / `switch_profile_skew` | `1.18 m` / `1.35` | Smooth car-like S-curve (~2.3–2.6 s symmetric switches) |
 | `switch_ff_scale` / `switch_lead_s` | `1.02` / `0.05 s` | Calibrated with `b_eff=0.4289 m` & ESP32 gyro-lead loop |
 | `k_psi` / `k_e` / `k_d_yaw` | `2.5` / `2.4` / `0.38` | Critically damped lane-following Stanley gains |
@@ -82,6 +97,12 @@ source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash
 ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true \
   target_distance_m:=10.02 active_lane:=0 \
   obstacle_detect_dist_m:=1.08 obstacle_clear_dist_m:=1.28
+
+# Optional pre-run speed override without editing YAML:
+ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true \
+  target_distance_m:=10.02 active_lane:=0 \
+  obstacle_detect_dist_m:=1.08 obstacle_clear_dist_m:=1.28 \
+  v_cruise:=0.80 v_switch:=0.65
 
 # Explicit starting-lane override (if desired or on a partial 2-tape practice setup):
 #   Right lane: active_lane:=1   |   Left lane: active_lane:=-1

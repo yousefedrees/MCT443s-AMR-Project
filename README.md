@@ -18,7 +18,8 @@ MCT443s-AMR-Project/
 │       ├── amr_interfaces/     # [ament_cmake · Laptop + Pi 4] LaneState.msg, ObstacleState.msg
 │       ├── amr_robot/          # [ament_python · Laptop + Pi 4] Core ROS 2 nodes, pure URDF, configs, launch, unit tests
 │       │   ├── amr_robot/      #   lane_node.py, obstacle_node.py, control_node.py, env_viz_node.py,
-│       │   │                   #   esp32_bridge_node.py, imu_gyro_calib.py, tof_calib_node.py, encoder_filter_node.py, hw_gui.py
+│       │   │                   #   esp32_bridge_node.py, imu_gyro_calib.py, tof_calib_node.py, encoder_filter_node.py,
+│       │   │                   #   goto_pose_node.py, hw_gui.py, run_gui.py
 │       │   ├── urdf/           #   amr.urdf.xacro (pure ROS 2 4WD skid-steer CAD model, no Gazebo plugins)
 │       │   ├── config/         #   lane_vision.yaml, safe_mode.yaml, fast_mode.yaml, ekf.yaml,
 │       │   │                   #   camera_calib.yaml, imu_calib.yaml, tof_calib.yaml, encoder_calib.yaml, robot_physical_parameters.yaml
@@ -44,19 +45,20 @@ MCT443s-AMR-Project/
 │   └── urdf/                   #   VALIDATION_REPORT.md + CAD orthographic/isometric views
 ├── launch_sim_gui.sh           # One-click Simulation Mission Control GUI (Laptop)
 ├── launch_hw_gui.sh            # One-click Remote Hardware Calibration & Control Studio GUI (Laptop -> Headless Pi 4)
+├── launch_run_gui.sh           # One-click Competition Run & Monitor GUI (Zero-WiFi-DDS Race Mode, Manual Drive & On-Pi Go-To Pose)
 ├── .gitignore
 └── README.md
 ```
 
 ---
 
-## Verified Physical Hardware Performance (Raspberry Pi 4 + ESP32 · 8.0 m Practice Track · 0 Collisions)
+## Verified Physical Hardware Performance (Raspberry Pi 4 + ESP32 · 8.0 m & Full 10.02 m Track · 0 Collisions)
 
-| Task & Profile | Best 8.0 m Time | Projected 10.0 m | Lateral `e_y` RMSE | Obstacle Clearance | Report |
+| Task & Profile | 8.0 m Practice | Full 10.02 m Track | Lateral `e_y` RMSE | Obstacle Clearance | Report |
 |---|---:|---:|---:|---:|---|
 | **Task 1 · Safe Mode** (`0.55 m/s`) | `15.0 s` | `~18.6 s` | `0.67 cm` (`0` touches) | `49.0 cm` (E-stop) | [Task 1 Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) |
 | **Task 1 · Fast Mode** (`0.72–0.75 m/s`) | **`11.5–12.0 s`** | **`~14.5 s`** | `0.86–1.23 cm` (`0` touches) | `21.8 cm` (E-stop @ `0.72 m/s`) | [Task 1 Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) |
-| **Task 2 · Fast Mode** (`0.74 / 0.58 m/s`, 2× `40 cm` obs) | **`13.58–13.75 s`** *(both R & L)* | **`~16.3–16.6 s`** | **`0.84–0.98 cm`** post-switch | **`0.55–0.86 m`** (`0` hits) | [Task 2 Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) |
+| **Task 2 · Fast Mode** (`0.74/0.58`, upgraded `0.80/0.65 m/s`, 2× `40 cm` obs) | **`13.58–13.75 s`** *(R & L)* | **`16.11–16.55 s`** *(auto-lane `0.90 s`)* | **`0.84–0.98 cm`** | **`0.55–0.86 m`** (`0` hits) | [Task 2 Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) |
 
 ## Verified Simulation Performance (Gazebo Harmonic · 4× GA25-370 · 0 Tape Touches · 0 Collisions)
 
@@ -139,22 +141,28 @@ ros2 launch amr_sim sim.launch.py task:=2 mode:=fast rviz:=true
 ros2 launch amr_sim sim.launch.py task:=1 mode:=safe spawn_y:=0.03 spawn_yaw:=-0.087 rviz:=true
 ```
 
-### 3. Hardware Bringup & Calibration (Headless Raspberry Pi 4 + ESP32)
+### 3. Competition Runs, Hardware Bringup & Calibration (Headless Raspberry Pi 4 + ESP32)
 ```bash
-# Option A — Remote Hardware Calibration & Control Studio GUI on your Laptop (over Wi-Fi to headless Pi 4)
+# Option A — Competition Run & Monitor GUI (Recommended for Competition & Track Runs — no calibration clutter)
+# (Zero-WiFi-DDS Race Mode, Pre-Run Camera Check, 2D corridor-anchored track & obstacle map, pre-run v_cruise/v_switch,
+#  editable Pi IP dropdown, gated W/A/S/D Manual Test Drive & on-Pi Go-To Pose (x, y, theta) with ToF emergency stop)
+./launch_run_gui.sh
+# (or: source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash && ros2 run amr_robot run_gui)
+
+# Option B — Remote Hardware Calibration & Control Studio GUI (for bench setup & 4-sensor calibration)
 # (Persistent Spacebar E-STOP, gated teleop, 4-sensor calibration wizards, BEV lighting tuner, YAML SCP sync & real.launch.py)
 ./launch_hw_gui.sh
 # (or: source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash && ros2 run amr_robot hw_gui)
 
-# Option B — Direct SSH CLI on Raspberry Pi 4
+# Option C — Direct SSH CLI on Raspberry Pi 4
 touch ~/MCT443s-AMR-Project/ros2_ws/src/amr_sim/COLCON_IGNORE
 cd ~/MCT443s-AMR-Project/ros2_ws && colcon build --symlink-install
 source install/setup.bash
 # Task 1 (safe mode first, then fast mode)
 ros2 launch amr_robot real.launch.py mode:=safe
 ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=false target_distance_m:=10.02
-# Task 2 (hardware-validated fast mode; active_lane:=0 auto-detects R/L from 3-tape BEV, or set 1 / -1 explicitly)
-ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true target_distance_m:=10.02 active_lane:=0 obstacle_detect_dist_m:=1.08 obstacle_clear_dist_m:=1.28
+# Task 2 (hardware-validated fast mode; active_lane:=0 auto-detects R/L from 3-tape BEV; optional v_cruise / v_switch overrides)
+ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true target_distance_m:=10.02 active_lane:=0 obstacle_detect_dist_m:=1.08 obstacle_clear_dist_m:=1.28 v_cruise:=0.80 v_switch:=0.65
 ```
 - **ESP32 Firmware:** Flash `esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino` via Arduino IDE or `arduino-cli` on Pi (see [esp32_firmware/README.md](esp32_firmware/README.md)).
 - **Hardware Calibration Checklist (Camera, IMU, ToF, Encoders):** See [hardware/README.md](hardware/README.md).

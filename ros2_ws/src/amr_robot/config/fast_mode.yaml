@@ -25,9 +25,9 @@ control_node:
 
     # Linear velocity profile (hardware-validated Run #15: 13.72 s over 8 m w/ 2x 40 cm obstacles,
     # 0.66 m / 0.64 m ToF clearance, +0.7 cm switch overshoot, 0.98 cm post-switch e_y RMSE, 0 hits, 0 tape touches)
-    v_cruise: 0.74                   # Max unsaturated floor cruise speed with full steering authority
+    v_cruise: 0.80                   # Fast Mode competition cruise speed [m/s]
     v_min: 0.12
-    v_switch: 0.58                   # Smooth zero-overshoot S-curve switch speed (2.42-2.46 s symmetric switches)
+    v_switch: 0.65                   # Fast Mode S-curve lane switch speed [m/s]
     speed_scale_ey: 1.5
     speed_scale_epsi: 0.6
 
@@ -66,7 +66,7 @@ control_node:
     switch_initiate_hold_s: 0.02     # Minimal 1-tick pre-switch lane flip hold [s]
     switch_ff_scale: 1.02            # Calibrated feedforward with ESP32 b_eff=0.4289 m & gyro-lead loop
     switch_lead_s: 0.05              # Light counter-steer lead for clean exit alignment
-    adaptive_switch_plan: false      # Keep full 0.58 m/s switch speed (pair with obstacle_detect_dist_m:=1.08)
+    adaptive_switch_plan: false      # Keep full 0.65 m/s switch speed (pair with obstacle_detect_dist_m:=1.08)
     k_psi_switch: 2.2                # Smooth heading tracking during SWITCH_TRANSITION (no jerky snap)
     k_e_switch: 1.5                  # Lateral gain during SWITCH_TRANSITION
     k_w_switch: 1.0

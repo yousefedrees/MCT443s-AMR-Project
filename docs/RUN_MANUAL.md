@@ -35,7 +35,7 @@ source install/setup.bash
 ```
 *(Because `--symlink-install` is used, edits to Python nodes, launch files, and YAML configs take effect immediately without rebuilding. Rebuild only when adding new files, new entry points, or editing `.msg` files.)*
 
-### 1.3 Run Automated Unit & Regression Tests (`23` `amr_robot` + `amr_sim` Tests)
+### 1.3 Run Automated Unit & Regression Tests (`30` `amr_robot` + `amr_sim` Tests)
 ```bash
 cd ~/MCT443s-AMR-Project/ros2_ws
 source install/setup.bash
@@ -196,7 +196,27 @@ ros2 bag record -o ~/amr_task2_bag \
 
 ## 6. Hardware Bringup & 4-Sensor Calibration (Raspberry Pi 4 + ESP32)
 
-### 6.0 Quickest Way: Remote Hardware Calibration & Control Studio GUI (Laptop → Headless Pi 4)
+### 6.0a Competition Run & Monitor GUI (Recommended for Track & Competition Runs)
+For clean, distraction-free Task 1 / Task 2 competition runs (without calibration tabs) plus safe manual driving & on-Pi Go-To Pose `(x, y, θ)` free testing, launch the dedicated **Competition Run & Monitor Studio**:
+
+```bash
+cd ~/MCT443s-AMR-Project
+./launch_run_gui.sh
+# (or: ws_amr && ros2 run amr_robot run_gui --pi amr@192.168.8.238)
+```
+
+**Key Features:**
+- **Zero-Wi-Fi-DDS Race Mode (Recommended for 10 m Races):** Runs all ROS 2 traffic strictly on Raspberry Pi `LOCALHOST` (zero Wi-Fi DDS backpressure on `ekf_filter_node` at 7–10 m range) while parsing live FSM state, timer, lane switches, obstacle markers, and final distance `s` over SSH. Optional `Live BEV Camera during motion` switches to `BEST_EFFORT depth=1` DDS mode when desired.
+- **Pre-Run Camera Check (Motors OFF):** Starts only `camera_node + lane_node` so you can verify all 3 parallel tapes and auto-lane lock before launching a run; automatically stops cleanly when you click `LAUNCH RUN`.
+- **Pre-Run Speed Overrides & Editable Pi IP Dropdown:** Adjust `Cruise Speed` (`0.80 m/s` Fast / `0.55 m/s` Safe) and `Switch Speed` (`0.65 m/s` Fast / `0.36 m/s` Safe) before any run, and switch between saved Pi hosts (`amr@192.168.8.238`, `amr@172.20.10.3`, etc.) with automatic `ROS_STATIC_PEERS` injection.
+- **Corridor-Anchored 2D Track & Obstacle Canvas:** Plots true track-aligned trajectory, deduplicated red `OBS` markers, live dashed amber `ToF!` preview, and gold `GOAL` pose marker without raw EKF yaw drift.
+- **Safe Gated Manual Test Drive & On-Pi Go-To Pose `(x, y, θ)`:** Launches `Manual Bridge` (`esp32_bridge_node + encoder_filter_node + tof_calib_node + obstacle_node + ekf_filter_node + goto_pose_node`) with `/cmd_vel` created only while armed (`W/A/S/D` + D-pad, `Zero Pose`, `Return (0,0,0°)`). Go-To Pose executes the 3-phase `ALIGN → DRIVE → SETTLE → FINAL_YAW` loop **directly on the Pi** over localhost DDS with glitch-filtered directional ToF emergency stop (`confirm_samples:=7`, blocks forward motion while allowing reverse & in-place turns).
+- **Wi-Fi Latency Tip (Pi 4):** After a Pi reboot or Wi-Fi network switch, disabling Pi `wlan0` power save eliminates DDS latency blips in GUI/teleop mode:
+  ```bash
+  ssh -t amr@192.168.8.238 "sudo iw dev wlan0 set power_save off && iw dev wlan0 get power_save"
+  ```
+
+### 6.0b Remote Hardware Calibration & Control Studio GUI (Laptop → Headless Pi 4)
 Run the dedicated hardware GUI on your **laptop** over Wi-Fi to control, calibrate, tune lighting, and launch autonomous runs on a headless Raspberry Pi 4 (or directly via Local USB):
 
 ```bash
@@ -231,7 +251,7 @@ source install/setup.bash
 
 | Argument | Default | Description |
 |---|---:|---|
-| `mode` | `safe` | `safe` (`0.55 m/s` hw-tuned) or `fast` (`0.74 / 0.58 m/s` hw-validated) — always test `safe` first! |
+| `mode` | `safe` | `safe` (`0.55 / 0.36 m/s` hw-tuned) or `fast` (`0.80 / 0.65 m/s` competition fast mode) — always test `safe` first! |
 | `enable_ekf` | `true` | Launch `ekf_filter_node` |
 | `enable_lane_switch` | `false` | `false` = Task 1 (E-stop on obstacle, 1-lane `bev_y_half=0.36`); `true` = Task 2 (2-lane `bev_y_half=0.42`) |
 | `target_distance_m` | `10.02` | Course finish distance `[m]` (`10.02` competition track, `8.00` practice track) |
@@ -245,6 +265,8 @@ source install/setup.bash
 | `enable_encoder_filter` | `true` | Run `encoder_filter_node --mode filter` (`/wheel/odom_unfiltered -> /wheel/odom_raw`) |
 | `obstacle_detect_dist_m` | `0.60` | ToF trigger threshold (`0.60` Task 1, `1.08` Task 2 fast mode) |
 | `obstacle_clear_dist_m` | `0.80` | ToF clear hysteresis threshold (`0.80` Task 1, `1.28` Task 2 fast mode) |
+| `v_cruise` | `-1.0` | Optional runtime override for cruise speed `[m/s]` (`<= 0` keeps YAML value) |
+| `v_switch` | `-1.0` | Optional runtime override for lane-switch speed `[m/s]` (`<= 0` keeps YAML value) |
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -304,3 +326,5 @@ ros2 run amr_robot encoder_filter_node --mode calibrate-rotate --target-deg 360.
 | `colcon build` fails with mixed workspace paths | Open a **fresh terminal**, run `source /opt/ros/jazzy/setup.bash`, and rebuild inside `~/MCT443s-AMR-Project/ros2_ws`. |
 | `/dev/ttyUSB0: Permission denied` on Raspberry Pi 4 | Add user to `dialout`: `sudo usermod -aG dialout $USER` and log out/in. |
 | `sim_gui` doesn't show BEV video | Ensure `Stream Live BEV Video in GUI` checkbox is checked and simulation is running (`ROS 2 LIVE` indicator is green). |
+| `ekf_filter_node` stalls or DDS lags over Wi-Fi at 7–10 m | Enable **`Race Mode: Zero Wi-Fi DDS`** in `./launch_run_gui.sh` (runs DDS strictly on Pi localhost), and disable Pi Wi-Fi power save: `ssh -t amr@<PI_IP> "sudo iw dev wlan0 set power_save off"`. |
+| Go-To Pose test (`goto_pose_node`) CLI one-shot on Pi | Run on-Pi localhost mode: `ros2 run amr_robot goto_pose_node --oneshot --goal-x 5.0 --goal-y 0.0 --goal-theta-deg 90.0 --v-max 0.50 --w-max 0.90 --tof-dist 0.35`. |

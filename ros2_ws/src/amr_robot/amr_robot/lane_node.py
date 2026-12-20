@@ -789,21 +789,31 @@ class LaneNode(Node):
     def _detect_starting_lane(self, lines: List[TapeLine]) -> int:
         """Infer whether robot sits in Right (+1) or Left (-1) lane from a strict 3-tape triplet.
 
-        Requires all 3 tapes to be parallel within 6 deg and cleanly fitted (rmse <= 0.015 m)
-        so raised hallway baseboards / wall edges (which flare diagonally in BEV) are rejected.
+        Requires adjacent tapes to agree within 7.5 deg (outer tapes within 11.5 deg to tolerate
+        +/-3 deg camera mount pitch fan-out) and cleanly fitted (rmse <= 0.015 m), so raised
+        hallway baseboards / wall edges (which flare diagonally or noisily in BEV) are rejected.
 
-        Returns +1 (Right lane: 3rd tape visible to the left at +0.60 m),
-                -1 (Left lane:  3rd tape visible to the right at -0.60 m),
+        Returns +1 (Right lane: 3rd tape visible to the left at +lane_width_m),
+                -1 (Left lane:  3rd tape visible to the right at -lane_width_m),
                  0 (uncertain / ambiguous / fewer than 3 real tapes).
         """
         if self.track_lanes == 1 or len(lines) < 3:
             return 0
 
         w_nom = self.lane_width_m
-        w_tol = min(self.lane_width_tol_m, 0.10)
-        max_angle_diff = math.radians(6.0)
-        max_triplet_rmse = 0.015
+        w_tol = min(self.lane_width_tol_m, 0.11)
+        max_adj_angle_diff = math.radians(7.0)
+        max_outer_angle_diff = math.radians(11.5)
+        max_triplet_rmse = 0.009
         best_by_lane: dict[int, float] = {}
+
+        def _pair_spacing(a: TapeLine, b: TapeLine) -> float:
+            x_lo = max(a.x_min, b.x_min)
+            x_hi = min(a.x_max, b.x_max)
+            if x_hi > x_lo + 0.05:
+                x_mid = 0.5 * (x_lo + x_hi)
+                return (b.slope * x_mid + b.intercept) - (a.slope * x_mid + a.intercept)
+            return b.y_mid - a.y_mid
 
         n = len(lines)
         for i in range(n - 2):
@@ -815,21 +825,24 @@ class LaneNode(Node):
                 l_c = lines[j]
                 if l_c.rmse > max_triplet_rmse:
                     continue
-                d1 = l_c.y_mid - l_r.y_mid
+                d1 = _pair_spacing(l_r, l_c)
                 if abs(d1 - w_nom) > w_tol:
                     continue
                 ang_c = math.atan(l_c.slope)
-                if abs(ang_r - ang_c) > max_angle_diff:
+                if abs(ang_r - ang_c) > max_adj_angle_diff:
                     continue
                 for k in range(j + 1, n):
                     l_l = lines[k]
                     if l_l.rmse > max_triplet_rmse:
                         continue
-                    d2 = l_l.y_mid - l_c.y_mid
+                    d2 = _pair_spacing(l_c, l_l)
                     if abs(d2 - w_nom) > w_tol:
                         continue
                     ang_l = math.atan(l_l.slope)
-                    if abs(ang_l - ang_c) > max_angle_diff or abs(ang_l - ang_r) > max_angle_diff:
+                    if (
+                        abs(ang_l - ang_c) > max_adj_angle_diff
+                        or abs(ang_l - ang_r) > max_outer_angle_diff
+                    ):
                         continue
                     c_right = 0.5 * (l_r.y_eval + l_c.y_eval)
                     c_left = 0.5 * (l_c.y_eval + l_l.y_eval)
@@ -839,9 +852,13 @@ class LaneNode(Node):
                     if center_dist > 0.16 or abs(abs_r - abs_l) < 0.12:
                         continue
                     lane = 1 if abs_r < abs_l else -1
+                    ang_spread = abs(ang_c - ang_r) + abs(ang_l - ang_c)
+                    rmse_sum = l_r.rmse + l_c.rmse + l_l.rmse
                     score = (
                         center_dist
                         + 0.5 * (abs(d1 - w_nom) + abs(d2 - w_nom))
+                        + 0.35 * ang_spread
+                        + 4.0 * rmse_sum
                         - 0.002 * float(l_r.n_inliers + l_c.n_inliers + l_l.n_inliers)
                     )
                     if lane not in best_by_lane or score < best_by_lane[lane]:

@@ -187,6 +187,8 @@ class ControlNode(Node):
         self._s_traveled: float = 0.0
         self._last_loop_s: Optional[float] = None
         self._coast_heading_ref: Optional[float] = None
+        self._finish_heading_ref: Optional[float] = None
+        self._finish_stopped: bool = False
 
         # Task 2 lane-switching maneuver state
         self._switch_dir: float = 1.0          # +1.0 for R->L (+Y), -1.0 for L->R (-Y)
@@ -283,6 +285,8 @@ class ControlNode(Node):
         self.declare_parameter('v_cruise', 0.35)
         self.declare_parameter('v_min', 0.08)
         self.declare_parameter('v_switch', 0.25)
+        self.declare_parameter('v_cruise_override', -1.0)
+        self.declare_parameter('v_switch_override', -1.0)
         self.declare_parameter('speed_scale_ey', 5.0)
         self.declare_parameter('speed_scale_epsi', 1.5)
 
@@ -382,8 +386,14 @@ class ControlNode(Node):
         self.brake_after_target = bool(p('brake_after_target'))
 
         self.v_cruise = max(0.0, float(p('v_cruise')))
+        v_cr_ov = float(p('v_cruise_override'))
+        if v_cr_ov > 0.0:
+            self.v_cruise = v_cr_ov
         self.v_min = max(0.0, min(self.v_cruise, float(p('v_min'))))
         self.v_switch = max(0.05, float(p('v_switch')))
+        v_sw_ov = float(p('v_switch_override'))
+        if v_sw_ov > 0.0:
+            self.v_switch = max(0.05, v_sw_ov)
         self.speed_scale_ey = max(0.0, float(p('speed_scale_ey')))
         self.speed_scale_epsi = max(0.0, float(p('speed_scale_epsi')))
 
@@ -779,6 +789,30 @@ class ControlNode(Node):
             v_next, w_next = self._slew_limit(0.0, 0.0, dt)
             self._publish_cmd(v_next, w_next)
 
+    def _step_finish_brake(self, dt: float) -> None:
+        """Smooth heading-held deceleration to 0 after crossing target_distance_m (prevents skid/yaw drift)."""
+        if getattr(self, '_sw_estop_latched', False) or self._finish_stopped:
+            self._finish_stopped = True
+            self._publish_cmd(0.0, 0.0)
+            return
+
+        decel = max(0.5, min(self.max_lin_decel, self.finish_decel_m_s2))
+        v_next = max(0.0, self._cmd_v - decel * dt)
+        if v_next <= 0.02:
+            self._finish_stopped = True
+            self._publish_cmd(0.0, 0.0)
+            return
+
+        if self._finish_heading_ref is not None:
+            yaw_err = _wrap_angle(self._finish_heading_ref - self._ekf_yaw)
+            w_des = max(-0.8, min(0.8, self.k_psi * yaw_err - self.k_d_yaw * self._ekf_w))
+        else:
+            w_des = max(-0.8, min(0.8, -self.k_d_yaw * self._ekf_w))
+        dw_max = self.max_ang_accel * dt
+        w_next = self._cmd_w + max(-dw_max, min(dw_max, w_des - self._cmd_w))
+        w_next = max(-self.max_ang_vel, min(self.max_ang_vel, w_next))
+        self._publish_cmd(v_next, w_next)
+
     def _control_loop(self) -> None:
         now_s = self._now_s()
         if now_s <= 0.0:
@@ -794,9 +828,9 @@ class ControlNode(Node):
         dt = min(dt, 0.1)  # guard against sim clock jump
         self._last_loop_s = now_s
 
-        # Once course is finished, remain latched at zero velocity
+        # Once course is finished, smoothly decelerate straight to zero and remain latched
         if self._state == ControlState.FINISHED:
-            self._publish_cmd(0.0, 0.0)
+            self._step_finish_brake(dt)
             return
 
         # Latched unrecoverable Task 2 stop (e.g., blocked target lane or switch timeout)
@@ -853,7 +887,11 @@ class ControlNode(Node):
                 ControlState.FINISHED,
                 f'reached target distance s={self._s_traveled:.3f} m',
             )
-            self._publish_cmd(0.0, 0.0)
+            self._finish_heading_ref = (
+                self._coast_heading_ref if self._coast_heading_ref is not None else self._ekf_yaw
+            )
+            self._finish_stopped = (not self.brake_after_target) or (self._cmd_v <= 0.02)
+            self._step_finish_brake(dt)
             return
 
         # Finish velocity envelope:
@@ -895,17 +933,28 @@ class ControlNode(Node):
         # ------------------------------------------------------------------
         # Standard Lane Following (Task 1 & Task 2 LANE_FOLLOW)
         # ------------------------------------------------------------------
-        if conf >= self.min_confidence:
+        # Inside the final finish_coast_zone_m (~0.70 m before target), the black tapes begin
+        # exiting the BEV and single-tape stubs or end-of-hall shadows can yield noisy e_y/e_psi
+        # at conf=0.35-0.65. Require strong 2-tape lock (conf >= 0.70) to keep steering on camera
+        # there, and once FINISH_COAST is entered, latch heading-hold all the way to FINISHED.
+        in_finish_zone = self._lane_valid_ever and d_rem <= self.finish_coast_zone_m
+        finish_cam_conf = max(self.min_confidence, 0.70)
+        stay_on_camera = (
+            self._state != ControlState.FINISH_COAST
+            and conf >= (finish_cam_conf if in_finish_zone else self.min_confidence)
+        )
+        if stay_on_camera:
             self._set_state(ControlState.LANE_FOLLOW, f'v_cruise={self.v_cruise:.2f} m/s')
-            self._coast_heading_ref = _wrap_angle(self._ekf_yaw + e_psi)
+            if conf >= finish_cam_conf or self._coast_heading_ref is None:
+                self._coast_heading_ref = _wrap_angle(self._ekf_yaw + e_psi)
             v_target, w_target = self._compute_stanley_cmd(e_y, e_psi, v_finish_cap)
             v_next, w_next = self._slew_limit(v_target, w_target, dt)
             self._publish_cmd(v_next, w_next)
             return
 
         # Low confidence handling:
-        # Case A: Inside finish approach zone after tape ends in camera BEV (~9.68 m)
-        if self._lane_valid_ever and d_rem <= self.finish_coast_zone_m:
+        # Case A: Inside finish approach zone after tape ends / degrades in camera BEV
+        if in_finish_zone:
             self._set_state(
                 ControlState.FINISH_COAST,
                 'tape ended near finish — heading-hold coasting to target distance',

@@ -27,6 +27,8 @@ def generate_launch_description() -> LaunchDescription:
     obstacle_clear_dist_m = ParameterValue(
         LaunchConfiguration('obstacle_clear_dist_m'), value_type=float
     )
+    v_cruise_override = ParameterValue(LaunchConfiguration('v_cruise'), value_type=float)
+    v_switch_override = ParameterValue(LaunchConfiguration('v_switch'), value_type=float)
     lane_track_lanes = ParameterValue(
         PythonExpression([
             "0 if '",
@@ -103,6 +105,16 @@ def generate_launch_description() -> LaunchDescription:
             default_value='0.80',
             description='obstacle_node ToF clear hysteresis distance [m] (0.80 Task 1, 1.28 Task 2 fast)',
         ),
+        DeclareLaunchArgument(
+            'v_cruise',
+            default_value='-1.0',
+            description='Optional override for control_node cruise speed [m/s] (<=0 uses YAML mode default)',
+        ),
+        DeclareLaunchArgument(
+            'v_switch',
+            default_value='-1.0',
+            description='Optional override for control_node lane-switch speed [m/s] (<=0 uses YAML mode default)',
+        ),
         Node(
             package='amr_robot',
             executable='lane_node',
@@ -147,6 +159,8 @@ def generate_launch_description() -> LaunchDescription:
                     'enable_lane_switch': enable_lane_switch,
                     'target_distance_m': target_distance_m,
                     'active_lane': active_lane,
+                    'v_cruise_override': v_cruise_override,
+                    'v_switch_override': v_switch_override,
                     'odom_topic': odom_topic,
                     'use_ekf': use_ekf_bool,
                 },
