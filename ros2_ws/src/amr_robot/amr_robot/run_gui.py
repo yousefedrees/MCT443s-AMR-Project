@@ -42,8 +42,8 @@ import cv2
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 import numpy as np
-from PyQt5.QtCore import QPointF, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QBrush, QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF
+from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QBrush, QColor, QFont, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -64,6 +64,7 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QShortcut,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -150,6 +151,226 @@ def _quat_to_yaw(x: float, y: float, z: float, w: float) -> float:
 
 def _wrap_angle(a: float) -> float:
     return math.atan2(math.sin(a), math.cos(a))
+
+
+# Calibrated VL53L0X ToF zero plane is the front edge of the chassis (+0.1925 m ahead of base_link).
+_TOF_FRONT_OFFSET_M: float = 0.1925
+_TOF_MAP_MIN_M: float = 0.05
+_TOF_MAP_MAX_M: float = 1.18
+
+
+class ManualWallMap:
+    """O(1)/O(N) spatially hashed 2D trajectory & ToF wall-hit accumulator in the manual-origin frame."""
+
+    def __init__(
+        self,
+        merge_dist_m: float = 0.05,
+        connect_dist_m: float = 0.28,
+        single_half_len_m: float = 0.075,
+        max_points: int = 800,
+    ) -> None:
+        self.merge_dist_m = float(merge_dist_m)
+        self.connect_dist_m = float(connect_dist_m)
+        self.single_half_len_m = float(single_half_len_m)
+        self.max_points = int(max_points)
+        self._cell_m = max(0.04, self.merge_dist_m)
+
+        self.trail: deque[tuple[float, float]] = deque(maxlen=1500)
+        # Insertion-ordered spatial hash: (ix, iy) -> [wx, wy, tangent_rad, confidence_hits]
+        self._grid: dict[tuple[int, int], list[float]] = {}
+        self.version: int = 0
+        self._cached_version: int = -1
+        self._cached_segments: list[tuple[float, float, float, float, bool]] = []
+        self._cached_points_xy: list[tuple[float, float]] = []
+
+    @property
+    def points(self) -> list[list[float]]:
+        return list(self._grid.values())
+
+    def points_xy(self) -> list[tuple[float, float]]:
+        if self._cached_version != self.version:
+            self._cached_points_xy = [(pt[0], pt[1]) for pt in self._grid.values()]
+        return self._cached_points_xy
+
+    def _cell_key(self, x: float, y: float) -> tuple[int, int]:
+        inv = 1.0 / self._cell_m
+        return (int(math.floor(x * inv)), int(math.floor(y * inv)))
+
+    def clear(self) -> None:
+        self.trail.clear()
+        self._grid.clear()
+        self.version += 1
+
+    def clear_walls(self) -> None:
+        self._grid.clear()
+        self.version += 1
+
+    def record_pose(self, mx: float, my: float) -> None:
+        if not (math.isfinite(mx) and math.isfinite(my)):
+            return
+        if not self.trail or math.hypot(mx - self.trail[-1][0], my - self.trail[-1][1]) >= 0.025:
+            self.trail.append((float(mx), float(my)))
+
+    def update_tof(self, mx: float, my: float, myaw: float, dist_m: float) -> None:
+        """Project a filtered ToF range measurement into a 2D wall hit & clear stale ghosts along the beam."""
+        if math.isnan(dist_m) or not (math.isfinite(mx) and math.isfinite(my) and math.isfinite(myaw)):
+            return
+
+        ux = math.cos(myaw)
+        uy = math.sin(myaw)
+        sx = mx + _TOF_FRONT_OFFSET_M * ux
+        sy = my + _TOF_FRONT_OFFSET_M * uy
+
+        has_hit = math.isfinite(dist_m) and (_TOF_MAP_MIN_M < dist_m < _TOF_MAP_MAX_M)
+        clear_limit = (dist_m - 0.15) if has_hit else 1.05
+
+        # O(1) conservative ray-clearing: walk only grid cells along the narrow central core
+        # of the current clear beam (keeps walls scanned at other angles intact).
+        if clear_limit > 0.10 and self._grid:
+            tan_cone = math.tan(math.radians(5.5))
+            checked: set[tuple[int, int]] = set()
+            to_delete: list[tuple[int, int]] = []
+            step_m = self._cell_m
+            r_walk = 0.08
+            while r_walk < clear_limit:
+                bx, by = self._cell_key(sx + r_walk * ux, sy + r_walk * uy)
+                for ox in (-1, 0, 1):
+                    for oy in (-1, 0, 1):
+                        ck = (bx + ox, by + oy)
+                        if ck in checked:
+                            continue
+                        checked.add(ck)
+                        pt = self._grid.get(ck)
+                        if pt is None:
+                            continue
+                        dx = pt[0] - sx
+                        dy = pt[1] - sy
+                        along = dx * ux + dy * uy
+                        if 0.08 < along < clear_limit:
+                            perp = abs(-dx * uy + dy * ux)
+                            if perp < 0.055 and perp < along * tan_cone:
+                                pt[3] -= 1.0
+                                if pt[3] <= 0.0:
+                                    to_delete.append(ck)
+                r_walk += step_m
+            if to_delete:
+                for ck in to_delete:
+                    self._grid.pop(ck, None)
+                self.version += 1
+
+        if not has_hit:
+            return
+
+        wx = sx + dist_m * ux
+        wy = sy + dist_m * uy
+        tangent = _wrap_angle(myaw + math.pi * 0.5)
+        ck0 = self._cell_key(wx, wy)
+
+        # O(1) neighbor merge check across the 3x3 cell neighborhood
+        best_key: Optional[tuple[int, int]] = None
+        best_d2 = self.merge_dist_m * self.merge_dist_m
+        for ox in (-1, 0, 1):
+            for oy in (-1, 0, 1):
+                ck = (ck0[0] + ox, ck0[1] + oy)
+                pt = self._grid.get(ck)
+                if pt is not None:
+                    dd2 = (wx - pt[0]) ** 2 + (wy - pt[1]) ** 2
+                    if dd2 < best_d2:
+                        best_d2 = dd2
+                        best_key = ck
+
+        if best_key is not None:
+            pt = self._grid[best_key]
+            old_x, old_y = pt[0], pt[1]
+            pt[0] += 0.20 * (wx - pt[0])
+            pt[1] += 0.20 * (wy - pt[1])
+            pt[3] = min(15.0, pt[3] + 1.0)
+            # Only trigger segment rebuild if merged point drifted >= 1.5 cm (ignores VL53L0X jitter)
+            if (pt[0] - old_x) ** 2 + (pt[1] - old_y) ** 2 > 0.000225:
+                self.version += 1
+        else:
+            self._grid[ck0] = [wx, wy, tangent, 3.0]
+            if len(self._grid) > self.max_points:
+                oldest = next(iter(self._grid))
+                self._grid.pop(oldest, None)
+            self.version += 1
+
+    def build_wall_segments(self) -> list[tuple[float, float, float, float, bool]]:
+        """O(N) spatially-bucketed wall polyline builder (connected chains + isolated slabs)."""
+        if self._cached_version == self.version:
+            return self._cached_segments
+
+        pts = list(self._grid.values())
+        n = len(pts)
+        self._cached_points_xy = [(pt[0], pt[1]) for pt in pts]
+        if n == 0:
+            self._cached_segments = []
+            self._cached_version = self.version
+            return self._cached_segments
+
+        # Coarse spatial bucket of size connect_dist_m -> only check 3x3 neighbor buckets per point
+        inv_b = 1.0 / max(0.05, self.connect_dist_m)
+        buckets: dict[tuple[int, int], list[int]] = {}
+        pt_buckets: list[tuple[int, int]] = []
+        for idx, pt in enumerate(pts):
+            bk = (int(math.floor(pt[0] * inv_b)), int(math.floor(pt[1] * inv_b)))
+            pt_buckets.append(bk)
+            buckets.setdefault(bk, []).append(idx)
+
+        c_dist2 = self.connect_dist_m * self.connect_dist_m
+        edges: set[tuple[int, int]] = set()
+        degree = [0] * n
+
+        for i in range(n):
+            xi, yi = pts[i][0], pts[i][1]
+            bi, bj = pt_buckets[i]
+            cands: list[tuple[float, int, float, float]] = []
+            for ox in (-1, 0, 1):
+                for oy in (-1, 0, 1):
+                    grp = buckets.get((bi + ox, bj + oy))
+                    if not grp:
+                        continue
+                    for j in grp:
+                        if j == i:
+                            continue
+                        dx = pts[j][0] - xi
+                        dy = pts[j][1] - yi
+                        d2 = dx * dx + dy * dy
+                        if 1e-9 < d2 <= c_dist2:
+                            cands.append((d2, j, dx, dy))
+            if not cands:
+                continue
+            cands.sort(key=lambda item: item[0])
+
+            # Connect to nearest neighbor, then optionally a second neighbor in an opposing direction (>= 65 deg)
+            d2_1, j1, dx1, dy1 = cands[0]
+            len1 = math.sqrt(d2_1)
+            ux1, uy1 = dx1 / len1, dy1 / len1
+            edges.add((min(i, j1), max(i, j1)))
+
+            for d2_2, j2, dx2, dy2 in cands[1:]:
+                len2 = math.sqrt(d2_2)
+                dot = (dx2 * ux1 + dy2 * uy1) / len2
+                if dot <= 0.42:  # >= ~65 deg separation -> clean wall chains & sharp corners
+                    edges.add((min(i, j2), max(i, j2)))
+                    break
+
+        segs: list[tuple[float, float, float, float, bool]] = []
+        for a, b in edges:
+            degree[a] += 1
+            degree[b] += 1
+            segs.append((pts[a][0], pts[a][1], pts[b][0], pts[b][1], True))
+
+        hl = self.single_half_len_m
+        for i in range(n):
+            if degree[i] == 0:
+                wx, wy, tang = pts[i][0], pts[i][1], pts[i][2]
+                ct, st = math.cos(tang) * hl, math.sin(tang) * hl
+                segs.append((wx - ct, wy - st, wx + ct, wy + st, False))
+
+        self._cached_segments = segs
+        self._cached_version = self.version
+        return segs
 
 
 def _find_repo_root() -> str:
@@ -242,6 +463,8 @@ class RunMonitorNode(Node):
         self._origin_yaw: float = 0.0
         self._last_odom_wall: float = 0.0
         self._two_lanes: bool = True
+        self._manual_mode: bool = False
+        self.manual_map = ManualWallMap()
         self._csv_logging = False
         self._csv_path: Optional[str] = None
         self._csv_rows: list[tuple] = []
@@ -276,6 +499,14 @@ class RunMonitorNode(Node):
     def set_two_lanes(self, two_lanes: bool) -> None:
         with self.lock:
             self._two_lanes = bool(two_lanes)
+
+    def set_manual_mode(self, enabled: bool) -> None:
+        with self.lock:
+            self._manual_mode = bool(enabled)
+
+    def clear_manual_walls(self) -> None:
+        with self.lock:
+            self.manual_map.clear_walls()
 
     def _lane_center_y(self, lane: int) -> float:
         if not self._two_lanes:
@@ -336,6 +567,7 @@ class RunMonitorNode(Node):
 
             self.trail: deque[tuple[float, float, str]] = deque(maxlen=1200)
             self.obs_markers: list[tuple[float, float]] = []
+            self.manual_map.clear()
             self.latest_rgb: Optional[np.ndarray] = None
             self.last_rx_wall: float = 0.0
             self.run_t0_wall: float = time.monotonic()
@@ -501,6 +733,7 @@ class RunMonitorNode(Node):
             self._corridor_yaw = self.ekf_yaw
             self.trail.clear()
             self.obs_markers.clear()
+            self.manual_map.clear()
             send_remote = self._has_remote_goto_node_locked()
         if send_remote:
             self._send_goto_cmd({'cmd': 'zero_origin'})
@@ -550,15 +783,16 @@ class RunMonitorNode(Node):
             if self._estop_latched:
                 return False, 'Release E-STOP first!'
             theta_rad = math.radians(float(theta_deg))
+            mx, my, myaw = self._manual_pose_locked()
             if relative:
                 c, s = math.cos(self.ekf_yaw), math.sin(self.ekf_yaw)
                 gx = self.ekf_x + x_m * c - y_m * s
                 gy = self.ekf_y + x_m * s + y_m * c
                 gyaw = _wrap_angle(self.ekf_yaw + theta_rad)
-                cp, sp = math.cos(self.plot_yaw), math.sin(self.plot_yaw)
-                pgx = self.plot_x + x_m * cp - y_m * sp
-                pgy = self.plot_y + x_m * sp + y_m * cp
-                pgyaw = _wrap_angle(self.plot_yaw + theta_rad)
+                cm, sm = math.cos(myaw), math.sin(myaw)
+                pgx = mx + x_m * cm - y_m * sm
+                pgy = my + x_m * sm + y_m * cm
+                pgyaw = _wrap_angle(myaw + theta_rad)
             else:
                 co, so = math.cos(self._origin_yaw), math.sin(self._origin_yaw)
                 gx = self._origin_x + x_m * co - y_m * so
@@ -843,6 +1077,8 @@ class RunMonitorNode(Node):
             self._last_ekf_wall = now
             self._last_odom_wall = now
             self.last_rx_wall = now
+            mx, my, _ = self._manual_pose_locked()
+            self.manual_map.record_pose(mx, my)
             self._update_track_pose_locked(self.ekf_x, self.ekf_y, self.ekf_yaw, self.ekf_v, self.ekf_w)
 
     def _wheel_odom_cb(self, msg: Odometry) -> None:
@@ -862,6 +1098,8 @@ class RunMonitorNode(Node):
             self.ekf_w = float(tw.angular.z)
             self._last_odom_wall = now
             self.last_rx_wall = now
+            mx, my, _ = self._manual_pose_locked()
+            self.manual_map.record_pose(mx, my)
             self._update_track_pose_locked(self.ekf_x, self.ekf_y, self.ekf_yaw, self.ekf_v, self.ekf_w)
 
     def _lane_cb(self, msg: LaneState) -> None:
@@ -884,15 +1122,24 @@ class RunMonitorNode(Node):
             self.obs_dist_m = float(msg.dist_m)
             self._last_obs_wall = now
             self.last_rx_wall = now
+            if self._manual_mode:
+                mx, my, myaw = self._manual_pose_locked()
+                self.manual_map.update_tof(mx, my, myaw, self.obs_dist_m)
 
     def _tof_cb(self, msg: Range) -> None:
         r = float(msg.range)
+        now = time.monotonic()
         with self.lock:
             self.tof_m = r
             self._tof_recent.append(r if (math.isfinite(r) and r > 0.05) else float('inf'))
-            self.last_rx_wall = time.monotonic()
+            self.last_rx_wall = now
             if self.state in ('SWITCH_INITIATE', 'SWITCH_TRANSITION') and math.isfinite(r) and 0.05 < r < self.min_tof_switch:
                 self.min_tof_switch = r
+            obs_fresh = self._last_obs_wall > 0.0 and (now - self._last_obs_wall) < 0.5
+            if self._manual_mode and not obs_fresh and len(self._tof_recent) >= 3:
+                tof_med = sorted(self._tof_recent)[len(self._tof_recent) // 2]
+                mx, my, myaw = self._manual_pose_locked()
+                self.manual_map.update_tof(mx, my, myaw, tof_med)
 
     def _video_cb(self, msg: CompressedImage) -> None:
         if not self._video_enabled:
@@ -1103,6 +1350,9 @@ class RunMonitorNode(Node):
                 'obs_dist_m': self.obs_dist_m,
                 'trail': list(self.trail),
                 'obs_markers': list(self.obs_markers),
+                'manual_trail': list(self.manual_map.trail) if self._manual_mode else [],
+                'manual_wall_segments': list(self.manual_map.build_wall_segments()) if self._manual_mode else [],
+                'manual_wall_points': list(self.manual_map.points_xy()) if self._manual_mode else [],
                 'goto_active': self._goto_active,
                 'goto_status': self._goto_status,
                 'goto_plot_goal': self._goto_plot_goal,
@@ -1291,6 +1541,421 @@ class TrackCanvas(QWidget):
 
 
 # ---------------------------------------------------------------------------
+# Lightweight 2D Free-Space Manual Map & ToF Wall Scanner (QPainter, ~15 Hz)
+# ---------------------------------------------------------------------------
+class ManualMapCanvas(QWidget):
+    """Isotropic 2D top-down manual map with live ToF wall drawing and (X, Y, theta) HUD."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setMinimumHeight(210)
+        self.setMouseTracking(False)
+        self.setFocusPolicy(Qt.NoFocus)
+
+        self.pose_x: float = 0.0
+        self.pose_y: float = 0.0
+        self.pose_yaw: float = 0.0
+        self.vel_v: float = 0.0
+        self.vel_w: float = 0.0
+        self.ekf_active: bool = False
+        self.tof_m: float = float('nan')
+        self.tof_guard_enabled: bool = True
+        self.tof_guard_dist_m: float = 0.35
+        self.tof_guard_tripped: bool = False
+        self.trail: list[tuple[float, float]] = []
+        self.wall_points: list[tuple[float, float]] = []
+        self.wall_segments: list[tuple[float, float, float, float, bool]] = []
+        self.goto_goal: Optional[tuple[float, float, float]] = None
+
+        # Viewport camera state (auto-fits by default; wheel/drag switches to manual pan/zoom)
+        self._auto_fit: bool = True
+        self._cam_cx: float = 0.35
+        self._cam_cy: float = 0.0
+        self._px_per_m: float = 95.0
+        self._drag_last: Optional[QPointF] = None
+
+    def reset_view(self) -> None:
+        self._auto_fit = True
+        self.update()
+
+    def update_state(
+        self,
+        x: float,
+        y: float,
+        yaw: float,
+        v: float,
+        w: float,
+        ekf_active: bool,
+        tof_m: float,
+        tof_guard_enabled: bool,
+        tof_guard_dist_m: float,
+        tof_guard_tripped: bool,
+        trail: list[tuple[float, float]],
+        wall_points: list[tuple[float, float]],
+        wall_segments: list[tuple[float, float, float, float, bool]],
+        goto_goal: Optional[tuple[float, float, float]] = None,
+    ) -> None:
+        self.pose_x = float(x) if math.isfinite(x) else 0.0
+        self.pose_y = float(y) if math.isfinite(y) else 0.0
+        self.pose_yaw = float(yaw) if math.isfinite(yaw) else 0.0
+        self.vel_v = float(v) if math.isfinite(v) else 0.0
+        self.vel_w = float(w) if math.isfinite(w) else 0.0
+        self.ekf_active = bool(ekf_active)
+        self.tof_m = float(tof_m)
+        self.tof_guard_enabled = bool(tof_guard_enabled)
+        self.tof_guard_dist_m = float(tof_guard_dist_m)
+        self.tof_guard_tripped = bool(tof_guard_tripped)
+        self.trail = trail
+        self.wall_points = wall_points
+        self.wall_segments = wall_segments
+        self.goto_goal = goto_goal
+        self.update()
+
+    def wheelEvent(self, event) -> None:
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return
+        factor = 1.15 if delta > 0 else (1.0 / 1.15)
+        self._auto_fit = False
+        self._px_per_m = max(18.0, min(420.0, self._px_per_m * factor))
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._drag_last = QPointF(event.pos())
+            self._auto_fit = False
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_last is not None and (event.buttons() & Qt.LeftButton):
+            cur = QPointF(event.pos())
+            dx_px = cur.x() - self._drag_last.x()
+            dy_px = cur.y() - self._drag_last.y()
+            self._drag_last = cur
+            ppm = max(1.0, self._px_per_m)
+            self._cam_cx -= dx_px / ppm
+            self._cam_cy += dy_px / ppm
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._drag_last = None
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        _ = event
+        self.reset_view()
+
+    @staticmethod
+    def _pick_grid_step(px_per_m: float) -> float:
+        for step in (0.1, 0.25, 0.5, 1.0, 2.0, 5.0):
+            if step * px_per_m >= 44.0:
+                return step
+        return 5.0
+
+    def _compute_camera(self, plot_w: float, plot_h: float) -> tuple[float, float, float]:
+        if not self._auto_fit:
+            return self._cam_cx, self._cam_cy, self._px_per_m
+
+        c_y, s_y = math.cos(self.pose_yaw), math.sin(self.pose_yaw)
+        reach = self.tof_m if (math.isfinite(self.tof_m) and _TOF_MAP_MIN_M < self.tof_m < _TOF_MAP_MAX_M) else 1.20
+        xs = [0.0, self.pose_x, self.pose_x + (_TOF_FRONT_OFFSET_M + reach) * c_y]
+        ys = [0.0, self.pose_y, self.pose_y + (_TOF_FRONT_OFFSET_M + reach) * s_y]
+        for tx, ty in self.trail:
+            xs.append(tx)
+            ys.append(ty)
+        for wx, wy in self.wall_points:
+            xs.append(wx)
+            ys.append(wy)
+        if self.goto_goal is not None:
+            xs.append(self.goto_goal[0])
+            ys.append(self.goto_goal[1])
+
+        min_x, max_x = min(xs) - 0.55, max(xs) + 0.55
+        min_y, max_y = min(ys) - 0.55, max(ys) + 0.55
+        span_x = max(2.6, max_x - min_x)
+        span_y = max(2.2, max_y - min_y)
+        cx = 0.5 * (min_x + max_x)
+        cy = 0.5 * (min_y + max_y)
+        ppm = max(18.0, min(260.0, min(plot_w / span_x, plot_h / span_y)))
+        self._cam_cx = cx
+        self._cam_cy = cy
+        self._px_per_m = ppm
+        return cx, cy, ppm
+
+    def paintEvent(self, event) -> None:
+        _ = event
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        p.fillRect(0, 0, w, h, QColor('#070d19'))
+
+        pad_l, pad_r, pad_t, pad_b = 46, 14, 14, 26
+        plot_w = max(60.0, float(w - pad_l - pad_r))
+        plot_h = max(60.0, float(h - pad_t - pad_b))
+        origin_px_x = pad_l + 0.5 * plot_w
+        origin_px_y = pad_t + 0.5 * plot_h
+
+        cam_cx, cam_cy, ppm = self._compute_camera(plot_w, plot_h)
+
+        def to_px(wx: float, wy: float) -> QPointF:
+            return QPointF(
+                origin_px_x + (wx - cam_cx) * ppm,
+                origin_px_y - (wy - cam_cy) * ppm,
+            )
+
+        plot_rect = QRectF(pad_l, pad_t, plot_w, plot_h)
+        world_x_min = cam_cx - (0.5 * plot_w) / ppm
+        world_x_max = cam_cx + (0.5 * plot_w) / ppm
+        world_y_min = cam_cy - (0.5 * plot_h) / ppm
+        world_y_max = cam_cy + (0.5 * plot_h) / ppm
+
+        # ---- 1. Adaptive metric grid & axes ----
+        grid_step = self._pick_grid_step(ppm)
+        p.save()
+        p.setClipRect(plot_rect)
+
+        x_idx0 = int(math.floor(world_x_min / grid_step))
+        x_idx1 = int(math.ceil(world_x_max / grid_step))
+        y_idx0 = int(math.floor(world_y_min / grid_step))
+        y_idx1 = int(math.ceil(world_y_max / grid_step))
+
+        grid_pen = QPen(QColor('#162236'), 1, Qt.DotLine)
+        axis_pen = QPen(QColor('#2d4059'), 1.5, Qt.SolidLine)
+
+        for xi in range(x_idx0, x_idx1 + 1):
+            wx = xi * grid_step
+            p.setPen(axis_pen if xi == 0 else grid_pen)
+            p.drawLine(to_px(wx, world_y_min), to_px(wx, world_y_max))
+        for yi in range(y_idx0, y_idx1 + 1):
+            wy = yi * grid_step
+            p.setPen(axis_pen if yi == 0 else grid_pen)
+            p.drawLine(to_px(world_x_min, wy), to_px(world_x_max, wy))
+
+        # Origin triad (0, 0): +X red right, +Y green up
+        o_pt = to_px(0.0, 0.0)
+        p.setPen(QPen(QColor('#f87171'), 2))
+        p.drawLine(o_pt, to_px(0.28, 0.0))
+        p.setPen(QPen(QColor('#4ade80'), 2))
+        p.drawLine(o_pt, to_px(0.0, 0.28))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(QColor('#94a3b8')))
+        p.drawEllipse(o_pt, 3.0, 3.0)
+        p.setFont(QFont('Monospace', 8))
+        p.setPen(QColor('#64748b'))
+        p.drawText(int(o_pt.x()) + 6, int(o_pt.y()) + 12, '(0,0)')
+
+        # ---- 2. Driven trajectory trail ----
+        if len(self.trail) >= 2:
+            p.setPen(QPen(QColor('#10b981'), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            poly_trail = QPolygonF([to_px(tx, ty) for tx, ty in self.trail])
+            p.drawPolyline(poly_trail)
+
+        # ---- 3. ToF scanned walls (batched QPainterPath glow + crisp wall segments + hit nodes) ----
+        if self.wall_segments:
+            path_all = QPainterPath()
+            path_conn = QPainterPath()
+            path_slab = QPainterPath()
+            for x1, y1, x2, y2, is_conn in self.wall_segments:
+                p1 = to_px(x1, y1)
+                p2 = to_px(x2, y2)
+                path_all.moveTo(p1)
+                path_all.lineTo(p2)
+                if is_conn:
+                    path_conn.moveTo(p1)
+                    path_conn.lineTo(p2)
+                else:
+                    path_slab.moveTo(p1)
+                    path_slab.lineTo(p2)
+
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(239, 68, 68, 70), 8.5, Qt.SolidLine, Qt.RoundCap))
+            p.drawPath(path_all)
+            p.setPen(QPen(QColor('#f97316'), 3.4, Qt.SolidLine, Qt.RoundCap))
+            p.drawPath(path_conn)
+            p.setPen(QPen(QColor('#fb923c'), 3.4, Qt.SolidLine, Qt.RoundCap))
+            p.drawPath(path_slab)
+
+        if self.wall_points and len(self.wall_points) <= 450:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor('#fde68a')))
+            for wx, wy in self.wall_points:
+                p.drawEllipse(to_px(wx, wy), 2.0, 2.0)
+
+        # ---- 4. Live ToF sensor 25-deg FOV cone & hit indicator ----
+        rx, ry, ryaw = self.pose_x, self.pose_y, self.pose_yaw
+        c_r, s_r = math.cos(ryaw), math.sin(ryaw)
+        fx = rx + _TOF_FRONT_OFFSET_M * c_r
+        fy = ry + _TOF_FRONT_OFFSET_M * s_r
+        f_px = to_px(fx, fy)
+
+        tof_has_hit = math.isfinite(self.tof_m) and (_TOF_MAP_MIN_M < self.tof_m < _TOF_MAP_MAX_M)
+        fov_half = math.radians(12.5)
+        cone_len = self.tof_m if tof_has_hit else 1.20
+        cone_l = to_px(fx + cone_len * math.cos(ryaw + fov_half), fy + cone_len * math.sin(ryaw + fov_half))
+        cone_r = to_px(fx + cone_len * math.cos(ryaw - fov_half), fy + cone_len * math.sin(ryaw - fov_half))
+        cone_poly = QPolygonF([f_px, cone_l, cone_r])
+
+        if tof_has_hit:
+            near_stop = self.tof_guard_tripped or (
+                self.tof_guard_enabled and self.tof_m <= self.tof_guard_dist_m
+            )
+            cone_fill = QColor(239, 68, 68, 65) if near_stop else QColor(245, 158, 11, 50)
+            beam_col = QColor('#ef4444') if near_stop else QColor('#fbbf24')
+            p.setPen(QPen(QColor(beam_col.red(), beam_col.green(), beam_col.blue(), 110), 1, Qt.DashLine))
+            p.setBrush(QBrush(cone_fill))
+            p.drawPolygon(cone_poly)
+
+            hx = fx + self.tof_m * c_r
+            hy = fy + self.tof_m * s_r
+            h_px = to_px(hx, hy)
+            p.setPen(QPen(beam_col, 1.8, Qt.DashLine))
+            p.drawLine(f_px, h_px)
+
+            # Live highlighted wall patch at current ToF hit
+            tang = ryaw + math.pi * 0.5
+            slab_r = max(0.075, self.tof_m * math.tan(fov_half) * 0.45)
+            ct, st = math.cos(tang) * slab_r, math.sin(tang) * slab_r
+            p.setPen(QPen(QColor('#fef08a') if not near_stop else QColor('#fca5a5'), 4.2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(to_px(hx - ct, hy - st), to_px(hx + ct, hy + st))
+
+            p.setFont(QFont('Monospace', 8, QFont.Bold))
+            p.setPen(QColor('#fca5a5') if near_stop else QColor('#fde68a'))
+            tag = f'STOP {self.tof_m:.2f}m' if near_stop else f'{self.tof_m:.2f}m'
+            p.drawText(int(h_px.x()) + 8, int(h_px.y()) - 6, tag)
+        else:
+            p.setPen(QPen(QColor(16, 185, 129, 70), 1, Qt.DashLine))
+            p.setBrush(QBrush(QColor(16, 185, 129, 22)))
+            p.drawPolygon(cone_poly)
+
+        # ---- 5. Go-To Pose goal marker (if active) ----
+        if self.goto_goal is not None:
+            gx, gy, gyaw = self.goto_goal
+            gp = to_px(gx, gy)
+            rp = to_px(rx, ry)
+            p.setPen(QPen(QColor(250, 204, 21, 130), 1.5, Qt.DashLine))
+            p.drawLine(rp, gp)
+            p.setPen(QPen(QColor('#facc15'), 2))
+            p.setBrush(QBrush(QColor(250, 204, 21, 70)))
+            p.drawEllipse(gp, 8, 8)
+            g_tip = to_px(gx + 0.30 * math.cos(gyaw), gy + 0.30 * math.sin(gyaw))
+            p.drawLine(gp, g_tip)
+            p.setFont(QFont('Monospace', 8, QFont.Bold))
+            p.setPen(QColor('#fde047'))
+            p.drawText(int(gp.x()) + 10, int(gp.y()) - 6, f'GOAL ({gx:+.2f},{gy:+.2f})')
+
+        # ---- 6. Robot footprint (38.5 x 29.5 cm) + 4 wheels + heading arrow ----
+        def _rot_rect(cx_l: float, cy_l: float, r_hl: float, r_hw: float) -> QPolygonF:
+            pts_local = [
+                (cx_l + r_hl, cy_l + r_hw),
+                (cx_l + r_hl, cy_l - r_hw),
+                (cx_l - r_hl, cy_l - r_hw),
+                (cx_l - r_hl, cy_l + r_hw),
+            ]
+            return QPolygonF([
+                to_px(rx + c_r * lx - s_r * ly, ry + s_r * lx + c_r * ly)
+                for lx, ly in pts_local
+            ])
+
+        # 4 wheels at CAD axle positions (x = +/-0.090 m, y = +/-0.1285 m)
+        p.setPen(QPen(QColor('#475569'), 1))
+        p.setBrush(QBrush(QColor('#1e293b')))
+        for wx_l in (+0.090, -0.090):
+            for wy_l in (+0.1285, -0.1285):
+                p.drawPolygon(_rot_rect(wx_l, wy_l, 0.042, 0.019))
+
+        # Chassis rectangle
+        p.setPen(QPen(QColor('#38bdf8'), 2))
+        p.setBrush(QBrush(QColor(56, 189, 248, 155)))
+        p.drawPolygon(_rot_rect(0.0, 0.0, 0.1925, 0.1475))
+
+        # Heading arrow & center marker
+        r_center = to_px(rx, ry)
+        r_nose = to_px(rx + c_r * 0.23, ry + s_r * 0.23)
+        p.setPen(QPen(QColor('#facc15'), 2.2))
+        p.drawLine(r_center, r_nose)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(QColor('#facc15')))
+        p.drawEllipse(r_nose, 3.6, 3.6)
+        p.setBrush(QBrush(QColor('#ffffff')))
+        p.drawEllipse(r_center, 2.4, 2.4)
+
+        p.restore()
+
+        # ---- 7. Plot border + axis tick labels ----
+        p.setPen(QPen(QColor('#1e293b'), 1))
+        p.drawRect(plot_rect)
+
+        p.setFont(QFont('Monospace', 8))
+        p.setPen(QColor('#64748b'))
+        for xi in range(x_idx0, x_idx1 + 1):
+            wx = xi * grid_step
+            px_x = to_px(wx, 0.0).x()
+            if pad_l + 10 <= px_x <= w - pad_r - 12:
+                lbl = f'{wx:.1f}' if grid_step < 1.0 else f'{wx:.0f}m'
+                p.drawText(int(px_x) - 14, h - 8, lbl)
+        for yi in range(y_idx0, y_idx1 + 1):
+            wy = yi * grid_step
+            px_y = to_px(0.0, wy).y()
+            if pad_t + 10 <= px_y <= h - pad_b - 6:
+                lbl = f'{wy:+.1f}' if grid_step < 1.0 else f'{wy:+.0f}m'
+                p.drawText(4, int(px_y) + 4, lbl)
+
+        # ---- 8. Live (X, Y, theta) Coordinates HUD Overlay (Top-Left) ----
+        theta_deg = math.degrees(self.pose_yaw)
+        src_tag = 'EKF' if self.ekf_active else 'ENC'
+        if tof_has_hit:
+            tof_txt = f'ToF: {self.tof_m:.2f}m [WALL]'
+            tof_col = QColor('#f87171') if self.tof_guard_tripped else QColor('#fbbf24')
+        elif math.isfinite(self.tof_m) or math.isinf(self.tof_m):
+            tof_txt = 'ToF: Clear'
+            tof_col = QColor('#4ade80')
+        else:
+            tof_txt = 'ToF: --'
+            tof_col = QColor('#94a3b8')
+
+        f1 = QFont('Monospace', 10, QFont.Bold)
+        f2 = QFont('Monospace', 8)
+        line1 = f'X: {self.pose_x:+.2f} m   Y: {self.pose_y:+.2f} m   θ: {theta_deg:+6.1f}°'
+        vel_str = f'[{src_tag}] v:{self.vel_v:+.2f} m/s  ω:{self.vel_w:+.2f} r/s  | '
+
+        p.setFont(f1)
+        w1 = p.fontMetrics().horizontalAdvance(line1)
+        p.setFont(f2)
+        fm2 = p.fontMetrics()
+        vel_px = fm2.horizontalAdvance(vel_str)
+        w2 = vel_px + fm2.horizontalAdvance(tof_txt)
+
+        hud_w = min(int(plot_w) - 12, max(w1, w2) + 22)
+        hud_rect = QRectF(pad_l + 8, pad_t + 8, hud_w, 46)
+        p.setPen(QPen(QColor(56, 189, 248, 175), 1.2))
+        p.setBrush(QBrush(QColor(11, 17, 32, 220)))
+        p.drawRoundedRect(hud_rect, 6, 6)
+
+        p.setFont(f1)
+        p.setPen(QColor('#f8fafc'))
+        p.drawText(int(hud_rect.left()) + 10, int(hud_rect.top()) + 20, line1)
+
+        p.setFont(f2)
+        p.setPen(QColor('#94a3b8'))
+        p.drawText(int(hud_rect.left()) + 10, int(hud_rect.top()) + 38, vel_str)
+        p.setPen(tof_col)
+        p.drawText(int(hud_rect.left()) + 10 + vel_px, int(hud_rect.top()) + 38, tof_txt)
+
+        # ---- 9. Compact Legend / Status Pill (Bottom-Right) ----
+        mode_tag = 'Auto-Fit' if self._auto_fit else 'Pan/Zoom (Dbl-Click Fit)'
+        info_txt = f'Grid {grid_step:g}m | Walls: {len(self.wall_points)} | {mode_tag} | +X→ +Y↑'
+        p.setFont(QFont('Monospace', 8))
+        iw = p.fontMetrics().horizontalAdvance(info_txt) + 14
+        info_rect = QRectF(w - pad_r - iw - 6, h - pad_b - 22, iw, 18)
+        p.setPen(QPen(QColor('#1e293b'), 1))
+        p.setBrush(QBrush(QColor(11, 17, 32, 205)))
+        p.drawRoundedRect(info_rect, 4, 4)
+        p.setPen(QColor('#94a3b8'))
+        p.drawText(int(info_rect.left()) + 7, int(info_rect.top()) + 13, info_txt)
+
+        p.end()
+
+
+# ---------------------------------------------------------------------------
 # Main Competition Run & Monitor Window
 # ---------------------------------------------------------------------------
 class RunMonitorWindow(QMainWindow):
@@ -1306,6 +1971,8 @@ class RunMonitorWindow(QMainWindow):
         self._pending_launch_after_preview: bool = False
         self._active_csv_path: Optional[str] = None
         self._run_counter: int = 0
+        self._manual_map_active: bool = False
+        self._last_ui_styles: dict[str, tuple[str, str]] = {}
 
         self.setWindowTitle('MCT443s AMR — Competition Run & Monitor Studio (Zero-Load DDS)')
         self.resize(1320, 860)
@@ -1785,14 +2452,41 @@ class RunMonitorWindow(QMainWindow):
             cards_grid.addWidget(box, idx // 3, idx % 3)
         right_col.addLayout(cards_grid)
 
-        # Middle visual area: 2D Track Canvas + optional Pre-Run BEV preview
+        # Middle visual area: 2D Track Canvas (Autonomy) <-> 2D Free-Space Wall Map (Manual Mode)
         vis_row = QHBoxLayout()
-        gb_map = QGroupBox('Live 2D Track & EKF Trajectory (Zero-Load Local Render)')
-        ml = QVBoxLayout(gb_map)
+        self.gb_map = QGroupBox('Live 2D Track & EKF Trajectory (Zero-Load Local Render)')
+        ml = QVBoxLayout(self.gb_map)
         ml.setContentsMargins(6, 6, 6, 6)
+        ml.setSpacing(4)
+
+        self.manual_map_bar = QWidget()
+        mmb = QHBoxLayout(self.manual_map_bar)
+        mmb.setContentsMargins(2, 0, 2, 0)
+        mmb.setSpacing(6)
+        lbl_mm_hint = QLabel('🧭 Manual 2D Map · ToF walls drawn live (Drag: Pan · Scroll: Zoom · Dbl-Click: Fit)')
+        lbl_mm_hint.setStyleSheet('color:#7dd3fc; font-size:8pt;')
+        btn_fit_map = QPushButton('⌖ Auto-Fit')
+        btn_fit_map.setFocusPolicy(Qt.NoFocus)
+        btn_fit_map.setStyleSheet('padding:2px 8px; font-size:8pt;')
+        btn_fit_map.clicked.connect(lambda: self.manual_map_canvas.reset_view())
+        btn_clr_walls = QPushButton('🧹 Clear Walls')
+        btn_clr_walls.setFocusPolicy(Qt.NoFocus)
+        btn_clr_walls.setStyleSheet('padding:2px 8px; font-size:8pt;')
+        btn_clr_walls.clicked.connect(self._clear_manual_walls)
+        mmb.addWidget(lbl_mm_hint)
+        mmb.addStretch(1)
+        mmb.addWidget(btn_fit_map)
+        mmb.addWidget(btn_clr_walls)
+        self.manual_map_bar.setVisible(False)
+        ml.addWidget(self.manual_map_bar)
+
+        self.map_stack = QStackedWidget()
         self.track_canvas = TrackCanvas()
-        ml.addWidget(self.track_canvas)
-        vis_row.addWidget(gb_map, 3)
+        self.manual_map_canvas = ManualMapCanvas()
+        self.map_stack.addWidget(self.track_canvas)
+        self.map_stack.addWidget(self.manual_map_canvas)
+        ml.addWidget(self.map_stack, 1)
+        vis_row.addWidget(self.gb_map, 3)
 
         self.gb_bev = QGroupBox('Live BEV Camera Preview')
         bvl = QVBoxLayout(self.gb_bev)
@@ -1906,6 +2600,8 @@ class RunMonitorWindow(QMainWindow):
             self._append_log('[Manual] ARMED (/cmd_vel active — use D-pad or W/A/S/D keys; SPACE = E-STOP).')
         else:
             self._append_log('[Manual] DISARMED (/cmd_vel publisher destroyed — zero conflict with autonomy).')
+        bridge_alive = self._proc_kind == 'bridge' and self.active_proc is not None and self.active_proc.poll() is None
+        self._sync_map_view_mode(armed or bridge_alive)
 
     def _teleop_press(self, v_sign: float, w_sign: float) -> None:
         if not self.chk_arm_teleop.isChecked():
@@ -1942,7 +2638,25 @@ class RunMonitorWindow(QMainWindow):
 
     def _zero_manual_pose(self) -> None:
         self.ros_node.zero_manual_pose()
-        self._append_log('[Manual] Pose zeroed to (0.00, 0.00, 0°).')
+        self.manual_map_canvas.reset_view()
+        self._append_log('[Manual] Pose zeroed to (0.00, 0.00, 0°) and 2D manual map cleared.')
+
+    def _clear_manual_walls(self) -> None:
+        self.ros_node.clear_manual_walls()
+        self._append_log('[Manual] Cleared scanned ToF walls from 2D map.')
+
+    def _sync_map_view_mode(self, is_manual: bool) -> None:
+        if is_manual == self._manual_map_active:
+            return
+        self._manual_map_active = is_manual
+        self.ros_node.set_manual_mode(is_manual)
+        self.map_stack.setCurrentIndex(1 if is_manual else 0)
+        self.manual_map_bar.setVisible(is_manual)
+        if is_manual:
+            self.gb_map.setTitle('Live 2D Free-Space Map · ToF Wall Scanner (Manual Mode)')
+            self.manual_map_canvas.reset_view()
+        else:
+            self.gb_map.setTitle('Live 2D Track & EKF Trajectory (Zero-Load Local Render)')
 
     def _return_to_origin(self) -> None:
         if not self.chk_arm_teleop.isChecked():
@@ -2036,7 +2750,11 @@ class RunMonitorWindow(QMainWindow):
                 f'source {ws_raw}/install/setup.bash && '
                 f'{bridge_group}'
             )
-            cmd = ['ssh', '-tt', '-o', 'ConnectTimeout=5', host, f'bash -lc {shlex.quote(remote_sh)}']
+            cmd = [
+                'ssh', '-tt', '-o', 'ConnectTimeout=5',
+                '-o', 'ServerAliveInterval=3', '-o', 'ServerAliveCountMax=2',
+                host, f'bash -lc {shlex.quote(remote_sh)}',
+            ]
         else:
             local_sh = (
                 f'source /opt/ros/jazzy/setup.bash && '
@@ -2056,6 +2774,7 @@ class RunMonitorWindow(QMainWindow):
             return
 
         self._proc_kind = 'bridge'
+        self._sync_map_view_mode(True)
         self.btn_bridge.setText('■  Stop ESP32 Bridge')
         self.btn_bridge.setObjectName('btnPreviewActive')
         self.btn_bridge.style().unpolish(self.btn_bridge)
@@ -2140,7 +2859,11 @@ class RunMonitorWindow(QMainWindow):
                 f'source {ws_raw}/install/setup.bash && '
                 f'{preview_group}'
             )
-            cmd = ['ssh', '-tt', '-o', 'ConnectTimeout=5', host, f'bash -lc {shlex.quote(remote_sh)}']
+            cmd = [
+                'ssh', '-tt', '-o', 'ConnectTimeout=5',
+                '-o', 'ServerAliveInterval=3', '-o', 'ServerAliveCountMax=2',
+                host, f'bash -lc {shlex.quote(remote_sh)}',
+            ]
         else:
             local_sh = (
                 f'source /opt/ros/jazzy/setup.bash && '
@@ -2318,7 +3041,11 @@ class RunMonitorWindow(QMainWindow):
                 f'source {ws}/install/setup.bash && '
                 f'exec {ros_cmd}'
             )
-            cmd = ['ssh', '-tt', '-o', 'ConnectTimeout=5', host, f'bash -lc {shlex.quote(remote_sh)}']
+            cmd = [
+                'ssh', '-tt', '-o', 'ConnectTimeout=5',
+                '-o', 'ServerAliveInterval=3', '-o', 'ServerAliveCountMax=2',
+                host, f'bash -lc {shlex.quote(remote_sh)}',
+            ]
         else:
             local_sh = (
                 f'source /opt/ros/jazzy/setup.bash && '
@@ -2419,6 +3146,14 @@ class RunMonitorWindow(QMainWindow):
     def _append_log(self, msg: str) -> None:
         self.txt_log.appendPlainText(msg)
 
+    def _set_styled_label(self, key: str, lbl: QLabel, text: str, style: str) -> None:
+        prev = self._last_ui_styles.get(key)
+        if prev is not None and prev == (text, style):
+            return
+        self._last_ui_styles[key] = (text, style)
+        lbl.setText(text)
+        lbl.setStyleSheet(style)
+
     # ------------------------------------------------------------------
     # Live UI Refresh (~15 Hz)
     # ------------------------------------------------------------------
@@ -2427,33 +3162,25 @@ class RunMonitorWindow(QMainWindow):
 
         proc_alive = self.active_proc is not None and self.active_proc.poll() is None
         if self._proc_kind == 'preview' and proc_alive:
-            self.lbl_conn.setText('● PREVIEW LIVE (Motors OFF)')
-            self.lbl_conn.setStyleSheet('color:#38bdf8; font-weight:bold; padding:0 8px;')
+            self._set_styled_label('conn', self.lbl_conn, '● PREVIEW LIVE (Motors OFF)', 'color:#38bdf8; font-weight:bold; padding:0 8px;')
         elif self._proc_kind == 'bridge' and proc_alive:
-            self.lbl_conn.setText('● MANUAL BRIDGE LIVE')
-            self.lbl_conn.setStyleSheet('color:#fbbf24; font-weight:bold; padding:0 8px;')
+            self._set_styled_label('conn', self.lbl_conn, '● MANUAL BRIDGE LIVE', 'color:#fbbf24; font-weight:bold; padding:0 8px;')
         elif self._proc_kind == 'run' and proc_alive and self.chk_zero_dds.isChecked():
-            self.lbl_conn.setText('● RACE LIVE (Zero Wi-Fi DDS)')
-            self.lbl_conn.setStyleSheet('color:#22c55e; font-weight:bold; padding:0 8px;')
+            self._set_styled_label('conn', self.lbl_conn, '● RACE LIVE (Zero Wi-Fi DDS)', 'color:#22c55e; font-weight:bold; padding:0 8px;')
         elif s['connected']:
-            self.lbl_conn.setText('● ROS 2 LIVE (DDS)')
-            self.lbl_conn.setStyleSheet('color:#22c55e; font-weight:bold; padding:0 8px;')
+            self._set_styled_label('conn', self.lbl_conn, '● ROS 2 LIVE (DDS)', 'color:#22c55e; font-weight:bold; padding:0 8px;')
         else:
-            self.lbl_conn.setText('● IDLE (No Active Run)')
-            self.lbl_conn.setStyleSheet('color:#94a3b8; font-weight:bold; padding:0 8px;')
+            self._set_styled_label('conn', self.lbl_conn, '● IDLE (No Active Run)', 'color:#94a3b8; font-weight:bold; padding:0 8px;')
 
         # Teleop subscriber badge
         if self.chk_arm_teleop.isChecked():
             ns = self.ros_node.teleop_sub_count()
             if ns > 0:
-                self.lbl_teleop_subs.setText(f'{ns} sub (OK)')
-                self.lbl_teleop_subs.setStyleSheet('color:#22c55e; font-size:8.5pt; font-weight:bold;')
+                self._set_styled_label('tsubs', self.lbl_teleop_subs, f'{ns} sub (OK)', 'color:#22c55e; font-size:8.5pt; font-weight:bold;')
             else:
-                self.lbl_teleop_subs.setText('0 subs (wait)')
-                self.lbl_teleop_subs.setStyleSheet('color:#f59e0b; font-size:8.5pt;')
+                self._set_styled_label('tsubs', self.lbl_teleop_subs, '0 subs (wait)', 'color:#f59e0b; font-size:8.5pt;')
         else:
-            self.lbl_teleop_subs.setText('disarmed')
-            self.lbl_teleop_subs.setStyleSheet('color:#64748b; font-size:8.5pt;')
+            self._set_styled_label('tsubs', self.lbl_teleop_subs, 'disarmed', 'color:#64748b; font-size:8.5pt;')
 
         # FSM Banner
         st = s['state']
@@ -2469,10 +3196,11 @@ class RunMonitorWindow(QMainWindow):
             'EMERGENCY_STOP': ('#991b1b', '#ef4444', '#ffffff'),
         }
         bg, bd, fg = fsm_styles.get(st, ('#1e293b', '#475569', '#e2e8f0'))
-        self.lbl_fsm.setText(f'FSM STATE: {st}')
-        self.lbl_fsm.setStyleSheet(
-            f'background:{bg}; color:{fg}; border:2px solid {bd}; '
-            'border-radius:8px; font-size:14pt; font-weight:bold;'
+        self._set_styled_label(
+            'fsm',
+            self.lbl_fsm,
+            f'FSM STATE: {st}',
+            f'background:{bg}; color:{fg}; border:2px solid {bd}; border-radius:8px; font-size:14pt; font-weight:bold;',
         )
         self.lbl_timer.setText(f"{s['run_time']:05.2f} s")
 
@@ -2527,28 +3255,47 @@ class RunMonitorWindow(QMainWindow):
             f"Pose [{src_tag}]: X={s['man_x']:+.2f}m  Y={s['man_y']:+.2f}m  θ={math.degrees(s['man_yaw']):+.0f}°"
         )
         if not self.chk_tof_guard.isChecked():
-            self.lbl_tof_guard.setText('OFF')
-            self.lbl_tof_guard.setStyleSheet('color:#64748b; font-size:8.5pt;')
+            self._set_styled_label('tofg', self.lbl_tof_guard, 'OFF', 'color:#64748b; font-size:8.5pt;')
         elif s['tof_guard_tripped']:
-            self.lbl_tof_guard.setText('BLOCKED!')
-            self.lbl_tof_guard.setStyleSheet('color:#ef4444; font-size:8.5pt; font-weight:bold;')
+            self._set_styled_label('tofg', self.lbl_tof_guard, 'BLOCKED!', 'color:#ef4444; font-size:8.5pt; font-weight:bold;')
         else:
-            self.lbl_tof_guard.setText('ARMED')
-            self.lbl_tof_guard.setStyleSheet('color:#22c55e; font-size:8.5pt; font-weight:bold;')
+            self._set_styled_label('tofg', self.lbl_tof_guard, 'ARMED', 'color:#22c55e; font-size:8.5pt; font-weight:bold;')
 
-        # 2D Track Canvas (corridor-anchored track coordinates -> never flies off-screen!)
-        self.track_canvas.update_state(
-            track_length_m=target_m,
-            two_lanes=(self.cmb_task.currentIndex() == 1),
-            start_lane=s['start_lane'] if s['start_lane'] in (-1, 1) else (al if al in (-1, 1) else 1),
-            x=s['plot_x'],
-            y=s['plot_y'],
-            yaw=s['plot_yaw'],
-            trail=s['trail'],
-            obs_markers=s['obs_markers'],
-            live_obs=live_obs,
-            goto_goal=s['goto_plot_goal'],
-        )
+        # Switch 2D visualization between Lanes Track Map (Autonomy) and Free-Space ToF Wall Map (Manual)
+        is_manual_mode = (self._proc_kind == 'bridge' and proc_alive) or self.chk_arm_teleop.isChecked()
+        self._sync_map_view_mode(is_manual_mode)
+
+        if is_manual_mode:
+            self.manual_map_canvas.update_state(
+                x=s['man_x'],
+                y=s['man_y'],
+                yaw=s['man_yaw'],
+                v=s['ekf_v'],
+                w=s['ekf_w'],
+                ekf_active=s['ekf_active'],
+                tof_m=tof_disp,
+                tof_guard_enabled=self.chk_tof_guard.isChecked(),
+                tof_guard_dist_m=self.spn_tof_guard.value(),
+                tof_guard_tripped=s['tof_guard_tripped'],
+                trail=s['manual_trail'],
+                wall_points=s['manual_wall_points'],
+                wall_segments=s['manual_wall_segments'],
+                goto_goal=s['goto_plot_goal'],
+            )
+        else:
+            # 2D Track Canvas (corridor-anchored track coordinates -> never flies off-screen!)
+            self.track_canvas.update_state(
+                track_length_m=target_m,
+                two_lanes=(self.cmb_task.currentIndex() == 1),
+                start_lane=s['start_lane'] if s['start_lane'] in (-1, 1) else (al if al in (-1, 1) else 1),
+                x=s['plot_x'],
+                y=s['plot_y'],
+                yaw=s['plot_yaw'],
+                trail=s['trail'],
+                obs_markers=s['obs_markers'],
+                live_obs=live_obs,
+                goto_goal=s['goto_plot_goal'],
+            )
 
         # Pre-Run or Live BEV preview image
         show_vid = self._proc_kind == 'preview' or (self._proc_kind == 'run' and self.chk_live_video.isChecked())

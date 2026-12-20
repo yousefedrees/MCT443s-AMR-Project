@@ -691,3 +691,50 @@ def test_goto_pose_controller_tof_guard_and_watchdog():
     v_cmd, w_cmd, active = ctrl.step(t + 1.0)
     assert active is False and v_cmd == 0.0 and w_cmd == 0.0
     assert 'Odom stale' in ctrl.status
+
+
+def test_manual_wall_map_tof_projection_chaining_and_clearing():
+    from amr_robot.run_gui import ManualWallMap, _TOF_FRONT_OFFSET_M
+
+    wmap = ManualWallMap()
+
+    # 1. Single forward ToF hit at d = 0.60 m from (0, 0, 0 deg) -> hit at (0.1925 + 0.60, 0.0)
+    wmap.update_tof(0.0, 0.0, 0.0, 0.60)
+    assert len(wmap.points) == 1
+    assert math.isclose(wmap.points[0][0], _TOF_FRONT_OFFSET_M + 0.60, abs_tol=1e-4)
+    assert math.isclose(wmap.points[0][1], 0.0, abs_tol=1e-4)
+
+    # Isolated hit produces a perpendicular wall slab (is_connected=False) along Y
+    segs = wmap.build_wall_segments()
+    assert len(segs) == 1
+    x1, y1, x2, y2, is_conn = segs[0]
+    assert is_conn is False
+    assert math.isclose(x1, x2, abs_tol=1e-4) and abs(y2 - y1) > 0.10
+
+    # 2. Repeated stationary hits merge instead of piling up duplicates
+    for _ in range(5):
+        wmap.update_tof(0.0, 0.0, 0.0, 0.605)
+    assert len(wmap.points) == 1
+
+    # 3. Scanning along a wall at X = 0.7925 m as robot moves/rotates connects hits into wall segments
+    wmap.update_tof(0.0, 0.15, 0.0, 0.60)
+    wmap.update_tof(0.0, 0.30, 0.0, 0.60)
+    assert len(wmap.points) == 3
+    segs = wmap.build_wall_segments()
+    assert len(segs) == 2
+    assert all(seg[4] is True for seg in segs)  # connected wall polyline
+
+    # 4. Out-of-range (+inf / >= 1.18 m) does not add bogus wall hits; repeated clear rays remove moved obstacle
+    wmap.clear_walls()
+    wmap.update_tof(0.0, 0.0, 0.0, 0.50)
+    assert len(wmap.points) == 1
+    for _ in range(3):
+        wmap.update_tof(0.0, 0.0, 0.0, float('inf'))
+    assert len(wmap.points) == 0
+
+    # 5. Trail deduplication records points spaced >= 2.5 cm
+    wmap.record_pose(0.0, 0.0)
+    wmap.record_pose(0.01, 0.0)
+    assert len(wmap.trail) == 1
+    wmap.record_pose(0.10, 0.0)
+    assert len(wmap.trail) == 2

@@ -45,7 +45,7 @@ MCT443s-AMR-Project/
 │   └── urdf/                   #   VALIDATION_REPORT.md + CAD orthographic/isometric views
 ├── launch_sim_gui.sh           # One-click Simulation Mission Control GUI (Laptop)
 ├── launch_hw_gui.sh            # One-click Remote Hardware Calibration & Control Studio GUI (Laptop -> Headless Pi 4)
-├── launch_run_gui.sh           # One-click Competition Run & Monitor GUI (Zero-WiFi-DDS Race Mode, Manual Drive & On-Pi Go-To Pose)
+├── launch_run_gui.sh           # One-click Competition Run & Monitor GUI (Zero-WiFi-DDS Race Mode, Manual 2D ToF Wall Map & On-Pi Go-To Pose)
 ├── .gitignore
 └── README.md
 ```
@@ -144,8 +144,8 @@ ros2 launch amr_sim sim.launch.py task:=1 mode:=safe spawn_y:=0.03 spawn_yaw:=-0
 ### 3. Competition Runs, Hardware Bringup & Calibration (Headless Raspberry Pi 4 + ESP32)
 ```bash
 # Option A — Competition Run & Monitor GUI (Recommended for Competition & Track Runs — no calibration clutter)
-# (Zero-WiFi-DDS Race Mode, Pre-Run Camera Check, 2D corridor-anchored track & obstacle map, pre-run v_cruise/v_switch,
-#  editable Pi IP dropdown, gated W/A/S/D Manual Test Drive & on-Pi Go-To Pose (x, y, theta) with ToF emergency stop)
+# (Zero-WiFi-DDS Race Mode, Pre-Run Camera Check, 2D track & obstacle map, automatic Manual 2D Free-Space ToF Wall Map
+#  with live (X, Y, theta) HUD, pre-run v_cruise/v_switch, editable Pi IP dropdown, gated W/A/S/D Manual Test Drive & on-Pi Go-To Pose)
 ./launch_run_gui.sh
 # (or: source ~/MCT443s-AMR-Project/ros2_ws/install/setup.bash && ros2 run amr_robot run_gui)
 
