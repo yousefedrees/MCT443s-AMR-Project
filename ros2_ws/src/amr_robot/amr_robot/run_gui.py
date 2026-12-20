@@ -1064,9 +1064,13 @@ class RunMonitorNode(Node):
             ey_rmse = math.sqrt(self.ey_sq_sum / self.ey_count) if self.ey_count > 0 else 0.0
             mx, my, myaw = self._manual_pose_locked()
             ekf_active = (now - self._last_ekf_wall) < 0.6 and self._last_ekf_wall > 0.0
+            obs_active = (now - self._last_obs_wall) < 0.6 and self._last_obs_wall > 0.0
+            tof_med = sorted(self._tof_recent)[len(self._tof_recent) // 2] if self._tof_recent else self.tof_m
             return {
                 'connected': (now - self.last_rx_wall) < 1.5 and self.last_rx_wall > 0.0,
                 'ekf_active': ekf_active,
+                'obs_active': obs_active,
+                'tof_med_m': tof_med,
                 'man_x': mx,
                 'man_y': my,
                 'man_yaw': myaw,
@@ -2498,10 +2502,13 @@ class RunMonitorWindow(QMainWindow):
         self.cards['ey'].setText(f"{s['e_y']*100:+.1f} cm (RMSE {s['ey_rmse']*100:.2f})")
         self.cards['epsi'].setText(f"{math.degrees(s['e_psi']):+.1f}° | {s['conf']*100:.0f}%")
 
-        if math.isfinite(s['tof_m']):
+        # Display spike-rejected obstacle_node distance when active (eliminates raw VL53L0X jitter);
+        # fall back to 7-sample median of /tof/range if obstacle_node is not running.
+        tof_disp = s['obs_dist_m'] if s['obs_active'] else s['tof_med_m']
+        if math.isfinite(tof_disp) and (tof_disp < 1.19 or s['obs_detected']):
             obs_tag = ' [OBS!]' if s['obs_detected'] else ''
-            self.cards['tof'].setText(f"{s['tof_m']:.2f} m{obs_tag}")
-        elif math.isinf(s['tof_m']):
+            self.cards['tof'].setText(f"{tof_disp:.2f} m{obs_tag}")
+        elif math.isfinite(tof_disp) or math.isinf(tof_disp):
             self.cards['tof'].setText('Clear (>1.2m)')
         else:
             self.cards['tof'].setText('-- m')
