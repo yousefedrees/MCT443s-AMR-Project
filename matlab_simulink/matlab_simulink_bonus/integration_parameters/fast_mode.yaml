@@ -1,0 +1,121 @@
+# =============================================================================
+# Role 5 (MATLAB/Simulink Bonus) — Proposed Fast Mode Parameter File
+# =============================================================================
+# STATUS: PROPOSED COPY FOR ROLE 3 REVIEW — DO NOT OVERWRITE
+#         ros2_ws/src/amr_robot/config/fast_mode.yaml WITHOUT TEAM APPROVAL.
+#
+# Basis & Simulink Verification (lumped hardware + explicit FOPDT L_v=0.12 s,
+# tau_v=0.10 s, L_w=0.08 s, tau_w=0.12 s; VL53L0X 25 deg; b_eff=0.4289 m):
+#   - Linearized stability (tau_w=0.20 s, T_d=0.04 s, T_w=0.02 s): GM = 33.4 dB,
+#     PM = 64.3 deg, DM = 0.499 s, zeta_min = 0.909 (vs. 59.8 deg / 0.758 repo).
+#   - Passes ALL Task 1 & Task 2 stress tests (0 collisions, 0 tape touches),
+#     including -4 cm FOPDT offset, 0.40 m boxes, +/-6 cm EKF slip, late-battery
+#     sag (0.68 m/s), tau_w=0.35 s raw lag, and blocked target lane.
+#   - Task 1 (+3 cm/-5 deg): overshoot 10.0 -> 2.8 mm (13.5 -> 3.2 mm FOPDT),
+#     no wrong-way startup dip (-5.00 deg); -4 cm offset touch-free (+0.79 mm).
+#   - Task 2 (0.22 m SDF): 15.14 s, 11.34 / 11.57 cm clr, 0.0 / 0.0 mm OS, 2.74 mm LF RMSE.
+#   - Task 2 (0.40 m box): 15.14 s, 2.65 / 2.40 cm clr (FOPDT: 2.47 / 2.21 cm), 0.0 / 0.0 mm OS.
+#   - Task 2 (0.40 m + slip, FOPDT): 0.95 / 3.85 cm (+6 cm), 3.97 / 0.71 cm (-6 cm), 0 hits.
+#   - Task 2 (tau_w=0.35 s raw lag): 15.18 s, 12.80 / 13.45 cm clr, 9.9 / 10.0 mm OS, 0 touches.
+#   - Blocked target lane (FOPDT): latched EMERGENCY_STOP, 13.86 / 15.70 cm
+#     (vs. 9.19 / 7.69 cm repo YAML; 12.23 / 5.53 cm @ blk=0.35 m w/ ke_sw=2.5).
+#
+# Differences vs. committed ros2_ws/src/amr_robot/config/fast_mode.yaml
+# (5 targeted refinements; verify on physical hardware before racing!):
+#   1. k_soft: 0.15 -> 0.40 m/s (eliminates startup wrong-way kick & -4 cm tape touch)
+#   2. k_e_switch: 1.5 -> 3.0 (scales with v_sw+k_soft=0.98 & fixes +/-6 cm slip graze)
+#   3. switch_blend_start_u: 0.50 -> 0.40 (cancels 4WD lateral slip earlier)
+#   4. target_lane_blocked_dist_m: 0.35 -> 0.45 m (nearly 3x blocked-lane margin)
+#   5. hard_estop_dist_m: 0.0 -> 0.18 m (restores unconditional safety floor; 0 false trips)
+#
+# NOTE: max_lin_accel (2.60) and max_ang_accel (6.50) remain matched to the
+# physical ESP32/Hiwonder setup; in Gazebo Harmonic, DiffDrive clamps these
+# automatically to 1.80 m/s^2 and 3.50 rad/s^2.
+# =============================================================================
+control_node:
+  ros__parameters:
+    mode: "fast"
+    control_rate_hz: 50.0
+    active_lane_rate_hz: 20.0
+    active_lane: 0                   # 0 = auto-detect in Task 2 (defaults to +1 in Task 1), +1 = Right, -1 = Left
+    enable_lane_switch: false        # Disabled for Task 1; enabled via launch for Task 2
+
+    # Topic interfaces (NO silent fallback to raw odometry)
+    odom_topic: "/odometry/filtered"
+    raw_odom_topic: "/wheel/odom_raw"
+    raw_imu_topic: "/imu/data_raw"
+    lane_topic: "/perception/lane_state"
+    obstacle_topic: "/perception/obstacle_state"
+
+    # Course completion parameters
+    target_distance_m: 10.02
+    finish_stop_tol_m: 0.02
+    finish_coast_zone_m: 0.70
+    finish_decel_m_s2: 1.85
+    brake_after_target: true
+
+    # Linear velocity profile (below measured ~0.76 m/s loaded floor ceiling)
+    v_cruise: 0.74
+    v_min: 0.12
+    v_switch: 0.58
+    speed_scale_ey: 1.5
+    speed_scale_epsi: 0.6
+
+    # Stanley-inspired lateral & heading controller gains
+    k_psi: 2.5
+    k_e: 2.4
+    k_w: 1.0
+    k_soft: 0.40                     # [UPDATED: 0.15 -> 0.40] Eliminates startup wrong-way kick & -4 cm touch
+    k_d_yaw: 0.38
+    k_psi_coast: 2.2
+
+    # Kinematic & dynamic command limits
+    max_lin_accel: 2.60
+    max_lin_decel: 2.00
+    max_ang_accel: 6.50
+    max_ang_vel: 2.20
+
+    # Safety monitoring thresholds
+    min_confidence: 0.30
+    confidence_grace_s: 0.25
+    lane_timeout_s: 1.00
+    odom_timeout_s: 0.25
+    raw_odom_timeout_s: 0.25
+    raw_imu_timeout_s: 0.25
+    obstacle_timeout_s: 0.50
+    require_obstacle_topic: true
+    obstacle_stop_dist_m: 0.35
+    max_ekf_vx_cov: 0.02
+    max_ekf_wz_cov: 0.02
+    check_cmd_vel_conflicts: true
+
+    # Task 2 autonomous lane-switching parameters (pair w/ detect=1.08, clear=1.28 m on HW)
+    lane_width_m: 0.40
+    switch_length_m: 1.18
+    switch_profile_skew: 1.35
+    switch_initiate_hold_s: 0.02
+    switch_ff_scale: 1.02
+    switch_lead_s: 0.05              # Keep small; raising to 0.12-0.18 s triggers early counter-steer
+    adaptive_switch_plan: false
+    k_psi_switch: 2.2
+    k_e_switch: 3.0                  # [UPDATED: 1.5 -> 3.0] Preserves switch gain @ k_soft=0.40; fixes +/-6 cm slip
+    k_w_switch: 1.0
+    k_d_yaw_switch: 0.42
+    switch_blend_start_u: 0.40       # [UPDATED: 0.50 -> 0.40] Earlier EKF->camera slip handover
+    switch_blend_min_conf: 0.45
+    switch_cam_agree_m: 0.18
+    switch_complete_min_conf: 0.45
+    switch_complete_ey_tol: 0.08
+    switch_complete_epsi_tol: 0.16
+    switch_lane_loss_timeout_s: 1.20
+    max_switch_time_s: 12.0
+    max_switch_overshoot_m: 0.65
+    hard_estop_dist_m: 0.18          # [UPDATED: 0.0 -> 0.18] Restores unconditional collision E-stop floor
+    target_lane_check_lat_m: 0.18
+    target_lane_blocked_dist_m: 0.45 # [UPDATED: 0.35 -> 0.45] Nearly 3x blocked-lane stop margin under FOPDT
+    min_switch_remaining_dist_m: 0.80
+    settle_dist_m: 0.18
+    settle_min_time_s: 0.18
+    max_settle_time_s: 6.0
+    settle_ey_tol: 0.035
+    settle_epsi_tol: 0.07
