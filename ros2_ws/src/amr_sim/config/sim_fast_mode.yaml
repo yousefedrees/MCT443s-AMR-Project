@@ -1,0 +1,93 @@
+# Simulation Fast Mode controller parameters (Gazebo Harmonic — 4WD Skid-Steer AMR)
+# Speeds match the finalized physical hardware Fast Mode (0.80 / 0.65 m/s) while tuning
+# skid-steer curvature feedforward (switch_ff_scale=1.22) and gains for Gazebo DiffDrive
+# (nominal b=0.257 m, low actuator lag vs. Hiwonder 0x33).
+# Evaluates a non-zero hard_estop_dist_m (0.18 m) as a safe alternative to hardware's 0.0 m.
+# Physical hardware Fast Mode remains in amr_robot/config/fast_mode.yaml.
+control_node:
+  ros__parameters:
+    mode: "fast"
+    control_rate_hz: 50.0
+    active_lane_rate_hz: 20.0
+    active_lane: 1                   # Start in right lane (+1)
+    enable_lane_switch: false        # Enabled automatically by sim.launch.py for Task 2
+
+    # Topic interfaces (NO silent fallback to raw odometry)
+    odom_topic: "/odometry/filtered"
+    raw_odom_topic: "/wheel/odom_raw"
+    raw_imu_topic: "/imu/data_raw"
+    lane_topic: "/perception/lane_state"
+    obstacle_topic: "/perception/obstacle_state"
+
+    # Course completion parameters
+    target_distance_m: 10.02         # 10.0 m competition finish line
+    finish_stop_tol_m: 0.02
+    finish_coast_zone_m: 0.70
+    finish_decel_m_s2: 1.85
+    brake_after_target: true         # Cross 10.02 m at 100% full speed, then brake straight
+
+    # Linear velocity profile (matches finalized hardware fast_mode.yaml: 0.80 / 0.65 m/s)
+    v_cruise: 0.80
+    v_min: 0.12
+    v_switch: 0.65
+    speed_scale_ey: 1.5
+    speed_scale_epsi: 0.6
+
+    # Stanley-inspired lateral & heading controller gains (tuned for Gazebo 4WD DiffDrive)
+    k_psi: 2.3
+    k_e: 2.6
+    k_w: 1.3
+    k_soft: 0.20
+    k_d_yaw: 0.22
+    k_psi_coast: 2.2
+
+    # Kinematic & dynamic command limits (matched to Gazebo DiffDrive bounds)
+    max_lin_accel: 1.80
+    max_lin_decel: 2.00
+    max_ang_accel: 3.50
+    max_ang_vel: 3.00
+
+    # Safety monitoring thresholds
+    min_confidence: 0.30
+    confidence_grace_s: 0.25
+    lane_timeout_s: 1.00
+    odom_timeout_s: 0.25
+    raw_odom_timeout_s: 0.25
+    raw_imu_timeout_s: 0.25
+    obstacle_timeout_s: 0.50
+    require_obstacle_topic: true
+    obstacle_stop_dist_m: 0.35
+    max_ekf_vx_cov: 0.02
+    max_ekf_wz_cov: 0.02
+    check_cmd_vel_conflicts: true
+
+    # Task 2 autonomous lane-switching parameters (zero collisions on both 22 cm and 40 cm obstacles)
+    lane_width_m: 0.40
+    switch_length_m: 1.24
+    switch_profile_skew: 1.44
+    switch_initiate_hold_s: 0.04
+    switch_ff_scale: 1.22            # Compensates Gazebo 4WD skid-steer lateral scrub (b_nom=0.257 m)
+    switch_lead_s: 0.03
+    adaptive_switch_plan: false
+    k_psi_switch: 5.2
+    k_e_switch: 2.4
+    k_w_switch: 1.6
+    k_d_yaw_switch: 0.20
+    switch_blend_start_u: 0.55
+    switch_blend_min_conf: 0.45
+    switch_cam_agree_m: 0.16
+    switch_complete_min_conf: 0.45
+    switch_complete_ey_tol: 0.08
+    switch_complete_epsi_tol: 0.16
+    switch_lane_loss_timeout_s: 1.20
+    max_switch_time_s: 12.0
+    max_switch_overshoot_m: 0.65
+    hard_estop_dist_m: 0.18          # Safe non-zero Task 2 close-range E-stop floor (evaluated vs HW 0.0)
+    target_lane_check_lat_m: 0.18
+    target_lane_blocked_dist_m: 0.45
+    min_switch_remaining_dist_m: 0.80
+    settle_dist_m: 0.22
+    settle_min_time_s: 0.20
+    max_settle_time_s: 6.0
+    settle_ey_tol: 0.035
+    settle_epsi_tol: 0.07

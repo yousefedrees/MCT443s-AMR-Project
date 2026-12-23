@@ -17,9 +17,9 @@
 | Sensor | Config File | Tool / Runtime Node | Current Status |
 |---|---|---|---|
 | **Camera (OV5647)** | `amr_robot/config/camera_calib.yaml` | `camera_ros` + `lane_node` | **CALIBRATED** (122 frames, `plumb_bob`) |
-| **IMU (MPU6050)** | `amr_robot/config/imu_calib.yaml` | `imu_gyro_calib` + `esp32_bridge_node` | **CALIBRATED** (gyro bias + `gyro_z_scale = 1.02172`) |
+| **IMU (MPU6050)** | `amr_robot/config/imu_calib.yaml` | `imu_gyro_calib` + `esp32_bridge_node` | **CALIBRATED** (gyro bias + `gyro_z_scale = 1.00076`) |
 | **ToF (VL53L0X)** | `amr_robot/config/tof_calib.yaml` | `tof_calib_node` (`--mode apply`) | **CALIBRATED & VALIDATED** (`offset_only = -26.6 mm`, 47.9% RMSE reduction) |
-| **4WD Encoders** | `amr_robot/config/encoder_calib.yaml` | `encoder_filter_node` (`--mode filter` / `calibrate-*`) | **PENDING PHYSICAL FLOOR TEST** |
+| **4WD Encoders** | `amr_robot/config/encoder_calib.yaml` | `encoder_filter_node` (`--mode filter` / `calibrate-*`) | **CALIBRATED** (`r_L = 0.042322 m`, `r_R = 0.042342 m`, `b_eff = 0.4289 m`, `Eb = 1.6688`) |
 
 ### Running Encoder Calibration on the Physical Robot
 Start the bridge alone with wheels on the floor (`apply_imu_calib:=true`):
@@ -37,7 +37,7 @@ ros2 run amr_robot encoder_filter_node --mode calibrate-rotate --target-deg 360.
 ```
 In `real.launch.py`, `encoder_filter_node` runs automatically by default (`enable_encoder_filter:=true`), filtering `/wheel/odom_unfiltered -> /wheel/odom_raw` with I2C glitch/spike rejection, 3-sample median + light EMA (`α = 0.65`), stationary deadband, and turn-slip-aware covariance before `ekf_filter_node`.
 
-> **Real-Hardware Speed Note:** GA25-370 (12V, 250 RPM, 1:34) motors have a no-load top speed of `1.10 m/s` (`0.95 m/s` loaded cruise, `1.05 m/s` cap in `fast_mode.yaml`). Always validate physical track runs in `mode:=safe` (`0.35 m/s`) first before switching to `mode:=fast`.
+> **Real-Hardware Speed Note:** GA25-370 (12V, 250 RPM, 1:34) motors have a no-load top speed of `1.10 m/s` (`~0.76 m/s` measured loaded floor ceiling under `3.553 kg` chassis load). Always validate physical track runs in `mode:=safe` (`0.55 / 0.36 m/s`) first before switching to `mode:=fast` (`0.74 / 0.58 m/s` validated baseline, `0.80 / 0.65 m/s` competition default).
 
 ---
 

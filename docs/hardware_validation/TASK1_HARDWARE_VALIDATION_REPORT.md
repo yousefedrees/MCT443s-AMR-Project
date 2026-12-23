@@ -4,6 +4,11 @@
 **Platform:** Raspberry Pi 4 (ROS 2 Jazzy) + ESP32 DevKit (`/dev/ttyUSB0`, 230400 baud) + Hiwonder SA8870C 4-Channel Motor Driver (I2C `0x34`) + 4× GA25-370 (12V, 250 RPM, 1:34, 1500 PPR) + MPU6050 IMU (`0x68`) + VL53L0X ToF (`0x29`) + OV5647 CSI Camera  
 **Scope:** Mandatory Motor Channel Remapping, Full Sensor Calibration, EKF & Motor Controller Validation, High-Level Stanley Controller Tuning, and Supervised Physical Task 1 Validation *(Task 2 out of scope)*.
 
+> [!NOTE]
+> **Historical Hardware Commissioning Record (2026-12-18):** This report preserves the original physical hardware commissioning, 4-sensor calibration, and 8.0 m Task 1 validation trials (`0.22–0.75 m/s`, `brake_after_target: true`). Final competition 3-run physical 10.0 m validation is tracked separately in [FINAL_PHYSICAL_EXPERIMENT_GUIDE.md](FINAL_PHYSICAL_EXPERIMENT_GUIDE.md) (**Pending Final Physical Validation**).
+>
+> **Measured ToF Range vs. Geometric Clearance:** In Trial 3 (`49.0 cm` physical gap vs `49.6 cm` ToF) and Trial 9 (`21.8 cm` ToF), ToF readings represent calibrated forward range from the front edge of the chassis (`tof_calib.yaml`), not side/corner OBB clearance.
+
 > [!IMPORTANT]
 > **Overall Commissioning Verdict: PASS (with physical track-length note)**  
 > All physical subsystems, safety gates, sensor calibrations, EKF fusion, low-level 4WD motor control, real ToF obstacle emergency stopping (`49.0 cm` physical clearance vs. `49.6 cm` ToF), disturbance recovery, and full-length autonomous Task 1 runs (`0.22`, `0.35`, `0.55`, and `0.75 m/s` with **0 tape touches**) passed physical validation. Physical runs were executed on the available **8.0 m** taped track; competition configs are finalized for the **10.0 m** track with **`brake_after_target: true`** (full cruise speed across `10.00 m`, braking immediately after crossing).
@@ -35,22 +40,22 @@
 
 | Subsystem | Config File | Calibration & Validation Measurements | Estimated vs. Physically Measured | Verdict |
 |---|---|---|---|---|
-| **Encoders (Straight)** | [encoder_calib.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/encoder_calib.yaml) | 2.00 m drive (`R/L = 0.99952`) refined on 8.15 m long baseline → `r_L = 0.042322 m`, `r_R = 0.042342 m`, `Ed = 1.00047`, `1500 PPR` | Independent check (Trial 5): EKF `8.040 m`, Odom `8.043 m` vs. **Physical `7.99 m`** (`-1 cm` / `-0.125%` error!) | **PASS** |
-| **Encoders (Rotation)** | [encoder_calib.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/encoder_calib.yaml) | Rolling-arc vs. calibrated IMU (all 4 wheels rolling forward, no stall): nominal `+144.49°` vs. IMU `+85.74°` → **`b_eff = 0.4289 m`** (`Eb = 1.6688`) | IMU-referenced physical rolling yaw matches 4WD skid-steer scrub theory (`b + L²/b`) | **PASS** |
-| **MPU6050 IMU** | [imu_calib.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/imu_calib.yaml) | Stationary 8 s drift = `+0.04°` (`0.005 °/s`). Manual 360° CCW turn read `+367.54°` with old `1.02172` scale → corrected **`gyro_z_scale = 1.00076`**, `+CCW` polarity verified | Physical 360° hand rotation vs. integrated gyro (`< 0.5°` residual error); accel not recalibrated (not fused by EKF) | **PASS** |
-| **VL53L0X ToF** | [tof_calib.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/tof_calib.yaml) | Live spot check at physical `50.0 cm`: raw `53.85 cm`, calibrated **`51.18 cm`** (`+1.18 cm`). Added `RESULT_RANGE_STATUS == 11` firmware filter + `ObstacleNode` `confirm_samples = 7, confirm_tol = 0.12 m` | Trial 3 real obstacle stop: ToF `49.6 cm` vs. **Physical `49.0 cm`** (`6 mm` error); Trials 1B/4/5/6 open-track false triggers: **`0`** | **PASS** |
-| **OV5647 Camera & BEV** | [lane_vision.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/lane_vision.yaml) | Existing checkerboard intrinsics verified (`320×240 @ 30 Hz`, `fx = 189.5`). Narrowed `bev_y_half_m: 0.80 → 0.36`, `track_lanes: 1` (cropped hallway baseboard, boosted `5.4 → 30.3 FPS`) | Centered track check: `e_y = -0.57 ± 0.02 cm`, `e_psi = +0.30° ± 0.01°`, `conf = 0.78–0.81` | **PASS** |
-| **EKF (`ekf_node`)** | [ekf.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/ekf.yaml) | 15-state 2D EKF @ `49.1 Hz` fusing wheel `vx`, `vy = 0`, and IMU `vyaw` | Stationary drift `0.000 m`, `cov_vx = 6.5e-4`, `cov_wz = 2.88e-7`; dynamic EKF vs. raw odom agreement `0.0–1.4 cm` over `1.1–8.1 m` | **PASS** |
+| **Encoders (Straight)** | [encoder_calib.yaml](../../ros2_ws/src/amr_robot/config/encoder_calib.yaml) | 2.00 m drive (`R/L = 0.99952`) refined on 8.15 m long baseline → `r_L = 0.042322 m`, `r_R = 0.042342 m`, `Ed = 1.00047`, `1500 PPR` | Independent check (Trial 5): EKF `8.040 m`, Odom `8.043 m` vs. **Physical `7.99 m`** (`-1 cm` / `-0.125%` error!) | **PASS** |
+| **Encoders (Rotation)** | [encoder_calib.yaml](../../ros2_ws/src/amr_robot/config/encoder_calib.yaml) | Rolling-arc vs. calibrated IMU (all 4 wheels rolling forward, no stall): nominal `+144.49°` vs. IMU `+85.74°` → **`b_eff = 0.4289 m`** (`Eb = 1.6688`) | IMU-referenced physical rolling yaw matches 4WD skid-steer scrub theory (`b + L²/b`) | **PASS** |
+| **MPU6050 IMU** | [imu_calib.yaml](../../ros2_ws/src/amr_robot/config/imu_calib.yaml) | Stationary 8 s drift = `+0.04°` (`0.005 °/s`). Manual 360° CCW turn read `+367.54°` with old `1.02172` scale → corrected **`gyro_z_scale = 1.00076`**, `+CCW` polarity verified | Physical 360° hand rotation vs. integrated gyro (`< 0.5°` residual error); accel not recalibrated (not fused by EKF) | **PASS** |
+| **VL53L0X ToF** | [tof_calib.yaml](../../ros2_ws/src/amr_robot/config/tof_calib.yaml) | Live spot check at physical `50.0 cm`: raw `53.85 cm`, calibrated **`51.18 cm`** (`+1.18 cm`). Added `RESULT_RANGE_STATUS == 11` firmware filter + `ObstacleNode` `confirm_samples = 7, confirm_tol = 0.12 m` | Trial 3 real obstacle stop: ToF `49.6 cm` vs. **Physical `49.0 cm`** (`6 mm` error); Trials 1B/4/5/6 open-track false triggers: **`0`** | **PASS** |
+| **OV5647 Camera & BEV** | [lane_vision.yaml](../../ros2_ws/src/amr_robot/config/lane_vision.yaml) | Existing checkerboard intrinsics verified (`320×240 @ 30 Hz`, `fx = 189.5`). Narrowed `bev_y_half_m: 0.80 → 0.36`, `track_lanes: 1` (cropped hallway baseboard, boosted `5.4 → 30.3 FPS`) | Centered track check: `e_y = -0.57 ± 0.02 cm`, `e_psi = +0.30° ± 0.01°`, `conf = 0.78–0.81` | **PASS** |
+| **EKF (`ekf_node`)** | [ekf.yaml](../../ros2_ws/src/amr_robot/config/ekf.yaml) | 15-state 2D EKF @ `49.1 Hz` fusing wheel `vx`, `vy = 0`, and IMU `vyaw` | Stationary drift `0.000 m`, `cov_vx = 6.5e-4`, `cov_wz = 2.88e-7`; dynamic EKF vs. raw odom agreement `0.0–1.4 cm` over `1.1–8.1 m` | **PASS** |
 
 ![Real-Track Camera BEV Debug Overlay](plots/track_debug_v2.png)
 
 ### Key Real-Hardware Bugs Identified & Fixed
-1. **Hiwonder SA8870C Non-Atomic 32-Bit I2C Torn Reads (`±65,536` ticks):** Added per-channel delta guards in both [amr_esp32_firmware.ino](file:///home/metro/MCT443s-AMR-Project/esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino) (`<= 800 ticks/frame`) and [esp32_bridge_node.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/amr_robot/esp32_bridge_node.py) (with `#BOOT` baseline reset and 3-frame persistent-step resync).
-2. **VL53L0X Long-Range Open-Space Phase-Fail Glitches (`15.7%` phantom obstacles):** Added `RESULT_RANGE_STATUS == 11` validation in ESP32 firmware AND tightened [obstacle_node.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/amr_robot/obstacle_node.py) (`confirm_samples = 7`, `confirm_tol = 0.12 m`), eliminating false E-stops completely (`0` across all 30+ meters of open-track driving) while preserving zero-lag smooth obstacle detection.
+1. **Hiwonder SA8870C Non-Atomic 32-Bit I2C Torn Reads (`±65,536` ticks):** Added per-channel delta guards in both [amr_esp32_firmware.ino](../../esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino) (`<= 800 ticks/frame`) and [esp32_bridge_node.py](../../ros2_ws/src/amr_robot/amr_robot/esp32_bridge_node.py) (with `#BOOT` baseline reset and 3-frame persistent-step resync).
+2. **VL53L0X Long-Range Open-Space Phase-Fail Glitches (`15.7%` phantom obstacles):** Added `RESULT_RANGE_STATUS == 11` validation in ESP32 firmware AND tightened [obstacle_node.py](../../ros2_ws/src/amr_robot/amr_robot/obstacle_node.py) (`confirm_samples = 7`, `confirm_tol = 0.12 m`), eliminating false E-stops completely (`0` across all 30+ meters of open-track driving) while preserving zero-lag smooth obstacle detection.
 3. **ESP32 Serial DTR/RTS Bootloader Latch:** Set `ser.dtr = False; ser.rts = False` before `ser.open()` in `esp32_bridge_node.py`.
-4. **Hiwonder Velocity Feedforward Bias (`+8%`):** Calibrated `HIWONDER_CMD_PER_RPM: 0.25 → 0.210` and `EFFECTIVE_TRACK_WIDTH_M: 0.2570 → 0.4289` in [config.h](file:///home/metro/MCT443s-AMR-Project/esp32_firmware/amr_esp32_firmware/config.h).
+4. **Hiwonder Velocity Feedforward Bias (`+8%`):** Calibrated `HIWONDER_CMD_PER_RPM: 0.25 → 0.210` and `EFFECTIVE_TRACK_WIDTH_M: 0.2570 → 0.4289` in [config.h](../../esp32_firmware/amr_esp32_firmware/config.h).
 5. **Hallway Baseboard Mimicking 2nd Lane:** Tightened `bev_y_half_m: 0.36` and `track_lanes: 1` in `lane_vision.yaml`, lifting `lane_node` from `5.4 Hz` to `30.3 Hz`.
-6. **Competition Finish Methodology:** Added `brake_after_target: true` in [control_node.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/amr_robot/control_node.py) so the robot crosses `target_distance_m` at 100% full `v_cruise` (minimum time) and initiates braking immediately after crossing.
+6. **Competition Finish Methodology:** Added `brake_after_target: true` in [control_node.py](../../ros2_ws/src/amr_robot/amr_robot/control_node.py) so the robot crosses `target_distance_m` at 100% full `v_cruise` (minimum time) and initiates braking immediately after crossing.
 
 ---
 
@@ -84,26 +89,26 @@
 ## 4. Modified Files & Saved Logs
 
 **Firmware & Bridge / Control / Perception Code:**
-- [config.h](file:///home/metro/MCT443s-AMR-Project/esp32_firmware/amr_esp32_firmware/config.h)
-- [amr_esp32_firmware.ino](file:///home/metro/MCT443s-AMR-Project/esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino)
-- [esp32_bridge_node.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/amr_robot/esp32_bridge_node.py)
-- [encoder_filter_node.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/amr_robot/encoder_filter_node.py)
-- [obstacle_node.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/amr_robot/obstacle_node.py)
-- [control_node.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/amr_robot/control_node.py)
-- [hw_gui.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/amr_robot/hw_gui.py)
+- [config.h](../../esp32_firmware/amr_esp32_firmware/config.h)
+- [amr_esp32_firmware.ino](../../esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino)
+- [esp32_bridge_node.py](../../ros2_ws/src/amr_robot/amr_robot/esp32_bridge_node.py)
+- [encoder_filter_node.py](../../ros2_ws/src/amr_robot/amr_robot/encoder_filter_node.py)
+- [obstacle_node.py](../../ros2_ws/src/amr_robot/amr_robot/obstacle_node.py)
+- [control_node.py](../../ros2_ws/src/amr_robot/amr_robot/control_node.py)
+- [hw_gui.py](../../ros2_ws/src/amr_robot/amr_robot/hw_gui.py)
 
 **Calibrated Configuration YAMLs (Synced Local ↔ Raspberry Pi):**
-- [encoder_calib.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/encoder_calib.yaml)
-- [imu_calib.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/imu_calib.yaml)
-- [tof_calib.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/tof_calib.yaml) *(validated — no change required)*
-- [lane_vision.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/lane_vision.yaml)
-- [safe_mode.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/safe_mode.yaml)
-- [fast_mode.yaml](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/config/fast_mode.yaml)
+- [encoder_calib.yaml](../../ros2_ws/src/amr_robot/config/encoder_calib.yaml)
+- [imu_calib.yaml](../../ros2_ws/src/amr_robot/config/imu_calib.yaml)
+- [tof_calib.yaml](../../ros2_ws/src/amr_robot/config/tof_calib.yaml) *(validated — no change required)*
+- [lane_vision.yaml](../../ros2_ws/src/amr_robot/config/lane_vision.yaml)
+- [safe_mode.yaml](../../ros2_ws/src/amr_robot/config/safe_mode.yaml)
+- [fast_mode.yaml](../../ros2_ws/src/amr_robot/config/fast_mode.yaml)
 
 **Tests, Docs & Archived Hardware Evidence:**
-- [test_core_algorithms.py](file:///home/metro/MCT443s-AMR-Project/ros2_ws/src/amr_robot/test/test_core_algorithms.py) — **20/20 PASS** on laptop AND **20/20 PASS** on Raspberry Pi 4.
-- [README.md](file:///home/metro/MCT443s-AMR-Project/README.md), [esp32_firmware/README.md](file:///home/metro/MCT443s-AMR-Project/esp32_firmware/README.md), [hardware/README.md](file:///home/metro/MCT443s-AMR-Project/hardware/README.md), [HW_GUI_CALIBRATION_GUIDE.md](file:///home/metro/MCT443s-AMR-Project/docs/HW_GUI_CALIBRATION_GUIDE.md)
-- All 24 raw CSV logs & plots archived in [docs/hardware_validation/](file:///home/metro/MCT443s-AMR-Project/docs/hardware_validation/).
+- [test_core_algorithms.py](../../ros2_ws/src/amr_robot/test/test_core_algorithms.py) — **20/20 PASS** on laptop AND **20/20 PASS** on Raspberry Pi 4.
+- [README.md](../../README.md), [esp32_firmware/README.md](../../esp32_firmware/README.md), [hardware/README.md](../../hardware/README.md), [HW_GUI_CALIBRATION_GUIDE.md](../../docs/HW_GUI_CALIBRATION_GUIDE.md)
+- All 24 raw CSV logs & plots archived in [docs/hardware_validation/](../../docs/hardware_validation/).
 
 ---
 

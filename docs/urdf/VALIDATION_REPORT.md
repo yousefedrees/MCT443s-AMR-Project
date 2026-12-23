@@ -97,4 +97,14 @@ All 8 inertial links strictly pass Sylvester positive-definiteness and triangle 
 5. **Mass/inertia & launch checks:** `3.553000 kg` exact across 8 inertial links, all PD & triangle-inequality valid; `package.xml`, `empty.sdf`, and Python launch files valid.
 
 ### B. Runtime Verification on Ubuntu 24.04 (ROS 2 Jazzy / Gazebo Harmonic)
-Run `./scripts/verify_on_ubuntu.sh` on your Ubuntu machine to validate `colcon build`, native `xacro` + `check_urdf`, `gz sdf -p`, RViz2 display, and empty Gazebo spawn stability.
+Run the following commands on your Ubuntu machine to validate `colcon build`, native `xacro` + `check_urdf`, `gz sdf -p`, RViz2 display, and empty Gazebo spawn stability (see also [RUN_MANUAL.md](../RUN_MANUAL.md#4-urdf-inspection--empty-world-launch)):
+```bash
+cd ~/MCT443s-AMR-Project/ros2_ws
+colcon build --symlink-install && source install/setup.bash
+xacro $(ros2 pkg prefix amr_sim)/share/amr_sim/urdf/amr_gz.urdf.xacro > /tmp/amr_gz.urdf
+check_urdf /tmp/amr_gz.urdf
+gz sdf -p /tmp/amr_gz.urdf > /dev/null && echo "SDF VALID"
+ros2 launch amr_robot display.launch.py camera_tilt_deg:=30.0 gui:=true
+```
+
+> **Official Project Description Mechanical Note (Instructor Confirmation):** The validated physical chassis uses a **4WD skid-steer** architecture (`4× GA25-370` motors, `29.5 cm ≤ 30.0 cm` width, no caster) rather than a 2-motor differential-drive + caster layout. Flag this mechanical configuration for instructor confirmation prior to final grading.

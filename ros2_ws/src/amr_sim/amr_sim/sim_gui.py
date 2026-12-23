@@ -768,11 +768,11 @@ class SimControlCenter(QMainWindow):
         gb_pre = QGroupBox('Quick Viva + Test Presets')
         pre_l = QGridLayout(gb_pre)
         presets = [
-            ('T1 · Safe (0.35 m/s)', ('1', 'safe', True, False, 0.0, 0.0, 0.0)),
-            ('T1 · Fast (0.95 m/s)', ('1', 'fast', True, False, 0.0, 0.0, 0.0)),
-            ('T2 · Safe (0.35 m/s)', ('2', 'safe', True, False, 0.0, 0.0, 0.0)),
-            ('T2 · Fast (0.95 m/s)', ('2', 'fast', True, False, 0.0, 0.0, 0.0)),
-            ('Viva Demo (T2+RViz)', ('2', 'fast', True, True, 0.0, 0.0, 0.0)),
+            ('T1 · Safe (0.55 m/s)', ('1', 'safe', True, False, 0.0, 0.0, 0.0)),
+            ('T1 · Fast (0.80 m/s)', ('1', 'fast', True, False, 0.0, 0.0, 0.0)),
+            ('T2 · Safe (0.55/0.36)', ('2', 'safe', True, False, 0.0, 0.0, 0.0)),
+            ('T2 · Fast (0.80/0.65)', ('2', 'fast', True, False, 0.0, 0.0, 0.0)),
+            ('Viva Demo (T2+RViz)', ('2_40cm', 'fast', True, True, 0.0, 0.0, 0.0)),
             ('Disturb (+3cm, -5°)', ('1', 'safe', True, True, 0.0, 0.03, -5.0)),
         ]
         for idx, (label, cfg) in enumerate(presets):
@@ -786,7 +786,13 @@ class SimControlCenter(QMainWindow):
         gb_cfg = QGroupBox('Simulation Launch Settings')
         cfg_f = QFormLayout(gb_cfg)
         self.cmb_task = QComboBox()
-        self.cmb_task.addItems(['1 — Task 1 (Single Lane 10m)', '2 — Task 2 (Two-Lane Obstacles)', 'empty — Empty World'])
+        self.cmb_task.addItems([
+            '1 — Task 1 (Single Lane 10m)',
+            '2 — Task 2 (Two-Lane 22 cm Obs)',
+            '2_40cm — Task 2 (Two-Lane 40 cm HW Obs)',
+            '2_shifted — Task 2 (Shifted 3.2/7.1 m Obs)',
+            'empty — Empty World',
+        ])
         self.cmb_task.setCurrentIndex(1)
 
         self.cmb_mode = QComboBox()
@@ -1021,6 +1027,10 @@ class SimControlCenter(QMainWindow):
     # ------------------------------------------------------------------
     def _selected_task_code(self) -> str:
         txt = self.cmb_task.currentText()
+        if txt.startswith('2_40cm'):
+            return '2_40cm'
+        if txt.startswith('2_shifted'):
+            return '2_shifted'
         if txt.startswith('1'):
             return '1'
         if txt.startswith('2'):
@@ -1030,7 +1040,7 @@ class SimControlCenter(QMainWindow):
     def _apply_preset(
         self, task: str, mode: str, ekf: bool, rviz: bool, sx: float, sy: float, syaw_deg: float
     ) -> None:
-        self.cmb_task.setCurrentIndex({'1': 0, '2': 1, 'empty': 2}[task])
+        self.cmb_task.setCurrentIndex({'1': 0, '2': 1, '2_40cm': 2, '2_shifted': 3, 'empty': 4}[task])
         self.cmb_mode.setCurrentText(mode)
         self.chk_ekf.setChecked(ekf)
         self.chk_rviz.setChecked(rviz)

@@ -35,7 +35,7 @@ from std_msgs.msg import Bool, String
 
 MIN_TURN_RADPS = 0.15
 MIN_GOTO_TURN_RADPS = 0.35
-MAX_TURN_RADPS = 1.80
+MAX_TURN_RADPS = 3.50
 
 
 def clamp_turn_rate(rate: float) -> float:

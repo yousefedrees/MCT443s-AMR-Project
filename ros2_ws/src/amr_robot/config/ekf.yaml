@@ -10,11 +10,12 @@
 #     transformed to base_footprint via static TF (rpy = [0, 0, 0], +Z up, +CCW REP-103).
 #     Measured Gazebo IMU gyro noise: stddev = 0.0005 rad/s -> variance = 2.5e-7 rad^2/s^2.
 #
-# Provisional simulation covariance note:
-#   - Gazebo Harmonic DiffDrive currently publishes zero twist/pose covariances on
-#     /wheel/odom_raw; robot_localization clamps zero measurement variances to 1e-9.
-#     Physical hardware covariance values (from amr_robot/config/imu_calib.yaml and
-#     esp32_bridge_node) remain PENDING until the physical robot is calibrated.
+# Sensor covariance note:
+#   - In Gazebo Harmonic, DiffDrive publishes zero twist/pose covariances on /wheel/odom_raw
+#     (robot_localization clamps zero variances to 1e-9), while Gazebo IMU uses stddev=0.0005 rad/s.
+#   - On physical hardware, calibrated measurement covariances are injected at runtime by
+#     esp32_bridge_node (from imu_calib.yaml: gyro_z var = 2.885e-7 rad^2/s^2) and
+#     encoder_filter_node (from encoder_calib.yaml: base vx var = 1.5e-3 + turn-slip term).
 
 ekf_filter_node:
   ros__parameters:

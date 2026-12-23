@@ -29,6 +29,7 @@ def generate_launch_description() -> LaunchDescription:
     )
     v_cruise_override = ParameterValue(LaunchConfiguration('v_cruise'), value_type=float)
     v_switch_override = ParameterValue(LaunchConfiguration('v_switch'), value_type=float)
+    control_config_override = LaunchConfiguration('control_config_file')
     lane_track_lanes = ParameterValue(
         PythonExpression([
             "0 if '",
@@ -55,6 +56,7 @@ def generate_launch_description() -> LaunchDescription:
     lane_vision_config = os.path.join(pkg_share, 'config', 'lane_vision.yaml')
     ekf_config = os.path.join(pkg_share, 'config', 'ekf.yaml')
     config_file = PythonExpression([
+        "'", control_config_override, "' if '", control_config_override, "'.strip() else ",
         f"'{os.path.join(pkg_share, 'config')}/'",
         " + ('fast_mode.yaml' if '", mode, "' == 'fast' else 'safe_mode.yaml')"
     ])
@@ -114,6 +116,11 @@ def generate_launch_description() -> LaunchDescription:
             'v_switch',
             default_value='-1.0',
             description='Optional override for control_node lane-switch speed [m/s] (<=0 uses YAML mode default)',
+        ),
+        DeclareLaunchArgument(
+            'control_config_file',
+            default_value='',
+            description='Optional explicit YAML path for control_node (empty = amr_robot/config/{safe,fast}_mode.yaml)',
         ),
         Node(
             package='amr_robot',

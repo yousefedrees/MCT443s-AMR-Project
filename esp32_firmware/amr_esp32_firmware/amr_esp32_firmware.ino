@@ -96,6 +96,7 @@ static float g_slew_target_m[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 // --- 50 Hz MPU6050 Gyro-Rate + Command-Lead inner-loop state ---
 static float g_prev_cmd_w = 0.0f;
 static float g_cmd_w_dot_filt = 0.0f;
+static float g_gyro_yaw_i = 0.0f;
 static float g_gz_bias = GYRO_Z_BIAS_INIT;
 static uint16_t g_rest_ticks = 0;
 
@@ -242,6 +243,7 @@ static void hardStopMotors() {
   }
   g_prev_cmd_w = 0.0f;
   g_cmd_w_dot_filt = 0.0f;
+  g_gyro_yaw_i = 0.0f;
   const int8_t zeros[4] = {0, 0, 0, 0};
   sendRawChannelCommands(zeros);
 }
@@ -489,7 +491,15 @@ static void updateToF() {
 // ============================================================================
 // Differential-Drive Motor Controller (v_mps, w_radps -> Hiwonder commands)
 // ============================================================================
-static int8_t wheelMpsToHiwonderCmd(float target_mps, float meas_mps, float& i_acc, float dt_s, int sign) {
+static int8_t wheelMpsToHiwonderCmd(
+  float target_mps,
+  float meas_mps,
+  float& i_acc,
+  float dt_s,
+  int sign,
+  float wheel_kp,
+  int max_cmd
+) {
   if (fabsf(target_mps) < 0.005f) {
     i_acc = 0.0f;
     return 0;
@@ -502,16 +512,17 @@ static int8_t wheelMpsToHiwonderCmd(float target_mps, float meas_mps, float& i_a
 #if USE_WHEEL_PI_TRIM
   float err = target_mps - meas_mps;
   i_acc = constrain(i_acc + err * dt_s * WHEEL_KI, -WHEEL_I_CLAMP, WHEEL_I_CLAMP);
-  cmd_f += (WHEEL_KP * err) + i_acc;
+  cmd_f += (wheel_kp * err) + i_acc;
 #else
   (void)meas_mps;
   (void)i_acc;
   (void)dt_s;
+  (void)wheel_kp;
 #endif
 
   cmd_f *= static_cast<float>(sign);
   int cmd_i = static_cast<int>(lroundf(cmd_f));
-  cmd_i = constrain(cmd_i, -HIWONDER_MAX_CMD, HIWONDER_MAX_CMD);
+  cmd_i = constrain(cmd_i, -max_cmd, max_cmd);
   return static_cast<int8_t>(cmd_i);
 }
 
@@ -565,6 +576,7 @@ static void updateMotorControl(float dt_s) {
     }
     g_prev_cmd_w = 0.0f;
     g_cmd_w_dot_filt = 0.0f;
+    g_gyro_yaw_i = 0.0f;
     sendRawChannelCommands(m);
     return;
   }
@@ -576,6 +588,13 @@ static void updateMotorControl(float dt_s) {
 
   // 50 Hz Feedforward Command-Lead + MPU6050 Gyro-Rate Inner Loop:
   // Cancels Hiwonder 0x33 internal PID phase lag on turn-in, turn-reversal, and settle exit!
+  // During pure in-place turns (|v_cmd| < 0.05 m/s), adds bounded gyro-PI + full torque headroom
+  // to overcome 4WD static lateral tire scrub without altering rolling Task 1 / Task 2 dynamics.
+  bool in_place_turn = (fabsf(g_cmd_v_mps) < INPLACE_V_THRESH_MPS && fabsf(g_cmd_w_radps) >= 0.05f);
+  if (!in_place_turn || (g_cmd_w_radps * g_gyro_yaw_i < 0.0f)) {
+    g_gyro_yaw_i = 0.0f;
+  }
+
   float w_eff = g_cmd_w_radps;
 #if USE_GYRO_YAW_INNER_LOOP
   if (dt_s > 0.005f) {
@@ -586,9 +605,20 @@ static void updateMotorControl(float dt_s) {
     float w_fb = 0.0f;
     if (g_imu_ok) {
       float w_meas = g_gz - g_gz_bias;
-      w_fb = GYRO_YAW_KP * (g_cmd_w_radps - w_meas);
+      float w_err = g_cmd_w_radps - w_meas;
+      if (in_place_turn) {
+        g_gyro_yaw_i = constrain(
+          g_gyro_yaw_i + w_err * dt_s * INPLACE_GYRO_YAW_KI,
+          -INPLACE_GYRO_YAW_I_MAX,
+          INPLACE_GYRO_YAW_I_MAX
+        );
+        w_fb = INPLACE_GYRO_YAW_KP * w_err + g_gyro_yaw_i;
+      } else {
+        w_fb = GYRO_YAW_KP * w_err;
+      }
     }
-    w_eff = constrain(g_cmd_w_radps + w_lead + w_fb, -MAX_CMD_ANGULAR_RADPS, MAX_CMD_ANGULAR_RADPS);
+    float w_eff_lim = in_place_turn ? INPLACE_MAX_W_EFF : MAX_CMD_ANGULAR_RADPS;
+    w_eff = constrain(g_cmd_w_radps + w_lead + w_fb, -w_eff_lim, w_eff_lim);
   }
 #endif
 
@@ -597,9 +627,10 @@ static void updateMotorControl(float dt_s) {
   //   v_right = v_cmd + w_eff * effective_track_width / 2.0
   // Steering-priority clamping (proven 140 ms turn-in in Runs #2-#4).
   float dv_turn = 0.5f * w_eff * EFFECTIVE_TRACK_WIDTH_M;
-  float dv_c = constrain(dv_turn, -0.75f, 0.75f);
-  float v_headroom = MAX_CMD_LINEAR_MPS - fabsf(dv_c);
-  float v_fwd = constrain(g_cmd_v_mps, -v_headroom, v_headroom);
+  float dv_lim = in_place_turn ? INPLACE_MAX_DV_MPS : 0.75f;
+  float dv_c = constrain(dv_turn, -dv_lim, dv_lim);
+  float v_headroom = (MAX_CMD_LINEAR_MPS > fabsf(dv_c)) ? (MAX_CMD_LINEAR_MPS - fabsf(dv_c)) : 0.0f;
+  float v_fwd = in_place_turn ? 0.0f : constrain(g_cmd_v_mps, -v_headroom, v_headroom);
   float v_left  = v_fwd - dv_c;
   float v_right = v_fwd + dv_c;
 
@@ -610,6 +641,8 @@ static void updateMotorControl(float dt_s) {
   target_m[FR_MOTOR_IDX] = v_right;  // M4 = Front Right
 
   float max_dv = MAX_WHEEL_ACCEL_MPS2 * dt_s;
+  float active_wheel_kp = in_place_turn ? INPLACE_WHEEL_KP : WHEEL_KP;
+  int active_max_cmd = in_place_turn ? INPLACE_HIWONDER_MAX_CMD : HIWONDER_MAX_CMD;
   int8_t cmd_m[4] = {0, 0, 0, 0};
   for (int i = 0; i < 4; ++i) {
     if (fabsf(target_m[i]) < 0.005f) {
@@ -625,7 +658,9 @@ static void updateMotorControl(float dt_s) {
       g_v_m_mps[i],
       g_pi_i_m[i],
       dt_s,
-      motorSignForChannel(i)
+      motorSignForChannel(i),
+      active_wheel_kp,
+      active_max_cmd
     );
   }
 
