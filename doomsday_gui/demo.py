@@ -227,7 +227,7 @@ class DemoBackend:
         cfg_lane = int(cfg.get('active_lane', 0 if two_lanes else 1))
         v_cruise = float(cfg.get('v_cruise', 0.80 if mode == 'fast' else 0.55))
         v_switch = float(cfg.get('v_switch', 0.65 if mode == 'fast' else 0.36))
-        det_d = float(cfg.get('obstacle_detect_dist_m', 0.90))
+        det_d = float(cfg.get('obstacle_detect_dist_m', 1.20 if two_lanes else 0.60))
 
         self._emit({'t': 'proc', 'kind': 'race', 'running': True})
         self._emit({'t': 'log', 'lines': [
@@ -454,6 +454,16 @@ class DemoBackend:
                     self._emit({'t': 'log', 'lines': ['[goto_pose_node] Reached target pose!']})
             elif estop or not armed:
                 v = w = 0.0
+            elif v > 0.0 and self._tof_guard_on:
+                # Check virtual obstacle proximity before allowing forward motion
+                ux0, uy0 = math.cos(self._mth), math.sin(self._mth)
+                for wx, wy in virtual_walls:
+                    rx, ry = wx - (self._mx + TOF_FRONT_OFFSET_M * ux0), wy - (self._my + TOF_FRONT_OFFSET_M * uy0)
+                    along = rx * ux0 + ry * uy0
+                    perp = abs(-rx * uy0 + ry * ux0)
+                    if 0.05 < along <= self._tof_guard_m and perp < 0.20:
+                        v = 0.0
+                        break
 
             self._mx += v * math.cos(self._mth) * dt
             self._my += v * math.sin(self._mth) * dt
@@ -475,6 +485,8 @@ class DemoBackend:
                 'odom': {'x': round(self._mx, 4), 'y': round(self._my, 4), 'th': round(self._mth, 4),
                          'v': round(v, 3), 'w': round(w, 3)},
                 'tof': round(tof_m, 3) if tof_m is not None else None,
+                'obs': {'detected': tof_m is not None and tof_m <= self._tof_guard_m,
+                        'distance': round(tof_m, 3) if tof_m is not None else None},
                 'goto': goto_info,
             })
             self._stop.wait(dt)

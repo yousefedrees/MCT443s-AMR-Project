@@ -16,6 +16,7 @@ and accepting instant stdin JSON commands for:
 from __future__ import annotations
 
 import base64
+from collections import deque
 import json
 import math
 import os
@@ -39,8 +40,8 @@ _KILL_PATTERN = (
 _out_lock = threading.Lock()
 
 
-def say(kind: str, **data) -> None:
-    data['t'] = kind
+def say(_msg_type: str, **data) -> None:
+    data['t'] = _msg_type
     with _out_lock:
         try:
             sys.stdout.write(json.dumps(data, separators=(',', ':')) + '\n')
@@ -85,11 +86,17 @@ class PiAgent:
         self.data: dict = {}
         self.seq: int = 0
         self.video_enabled: bool = False
+        self._want_video: bool = False
         self.last_video_sent: float = 0.0
         self.armed: bool = False
+        self._want_armed: bool = False
         self.teleop_v: float = 0.0
         self.teleop_w: float = 0.0
         self.estop_latched: bool = False
+        self.tof_guard_enabled: bool = True
+        self.tof_guard_m: float = 0.35
+        self._tof_guard_tripped: bool = False
+        self._tof_recent: deque[tuple[float, float]] = deque(maxlen=7)
         self.ros_ready: bool = False
 
         self._node = None
@@ -171,13 +178,23 @@ class PiAgent:
             })
 
         def on_obs(m: ObstacleState):
-            self._put('obs', {
-                'detected': bool(m.detected),
-                'distance': _finite(m.distance),
-            })
+            try:
+                d = _finite(getattr(m, 'dist_m', None))
+                with self.lock:
+                    self.data['_obs_at'] = time.monotonic()
+                    self.data['_obs_dist'] = d
+                self._put('obs', {
+                    'detected': bool(m.detected),
+                    'distance': d,
+                })
+            except Exception as exc:
+                say('log', lines=[f'[PiAgent obs error] {exc}'])
 
         def on_tof(m: Range):
-            self._put('tof', _finite(m.range))
+            val = _finite(m.range)
+            with self.lock:
+                self._tof_recent.append((time.monotonic(), val if (val is not None and val > 0.04) else float('inf')))
+            self._put('tof', val)
 
         def on_goto_status(m: String):
             try:
@@ -206,8 +223,8 @@ class PiAgent:
 
         try:
             rclpy.spin(node)
-        except Exception:
-            pass
+        except Exception as exc:
+            say('log', lines=[f'[PiAgent ROS spin exit] {exc}'])
 
     def _on_video(self, msg) -> None:
         now = time.monotonic()
@@ -221,48 +238,105 @@ class PiAgent:
             pass
 
     def set_video(self, enabled: bool) -> None:
-        self.video_enabled = bool(enabled)
+        with self.lock:
+            self._want_video = bool(enabled)
+            self.video_enabled = bool(enabled)
+
+    def _reconcile_ros_entities(self) -> None:
+        """Create/destroy ROS subscriptions & publishers strictly on the ROS executor thread!"""
         if not self._node:
             return
-        if enabled and self._video_sub is None:
+        with self.lock:
+            want_vid = self._want_video
+            want_arm = self._want_armed
+            guard_m = self.tof_guard_m
+
+        # 1. Reconcile /perception/debug_image/compressed subscription
+        if want_vid and self._video_sub is None:
             self._video_sub = self._node.create_subscription(
                 self._CompressedImage, '/perception/debug_image/compressed', self._on_video, self._qos_mon
             )
-        elif not enabled and self._video_sub is not None:
+            say('log', lines=['[PiAgent] Subscribed to /perception/debug_image/compressed (live BEV stream ON).'])
+        elif not want_vid and self._video_sub is not None:
             try:
                 self._node.destroy_subscription(self._video_sub)
             except Exception:
                 pass
             self._video_sub = None
 
+        # 2. Reconcile /cmd_vel manual teleop publisher
+        if want_arm and self._teleop_pub is None:
+            self.publish_estop(False)
+            self._teleop_pub = self._node.create_publisher(self._Twist, '/cmd_vel', 10)
+            say('log', lines=[f'[Manual] ARMED — W/A/S/D or D-pad active (ToF forward guard = {guard_m:.2f} m).'])
+        elif not want_arm and self._teleop_pub is not None:
+            try:
+                self._teleop_pub.publish(self._Twist())
+                self._node.destroy_publisher(self._teleop_pub)
+            except Exception:
+                pass
+            self._teleop_pub = None
+            say('log', lines=['[Manual] DISARMED (/cmd_vel publisher removed).'])
+
+    def _tof_blocked_locked(self) -> tuple[bool, float]:
+        """Check whether obstacle_node or 5-of-7 fresh /tof/range readings are within manual ToF guard distance."""
+        if not self.tof_guard_enabled:
+            return False, float('inf')
+        now = time.monotonic()
+        obs_at = self.data.get('_obs_at', 0.0)
+        obs_d = self.data.get('_obs_dist')
+        if obs_at > 0.0 and (now - obs_at) < 0.75:
+            if obs_d is not None and 0.04 < obs_d <= self.tof_guard_m:
+                return True, float(obs_d)
+            return False, float('inf')
+        fresh = [d for t, d in self._tof_recent if (now - t) < 0.75]
+        if len(fresh) >= 5:
+            hits = [d for d in fresh if math.isfinite(d) and 0.04 < d <= self.tof_guard_m]
+            if len(hits) >= 5:
+                hits.sort()
+                return True, float(hits[len(hits) // 2])
+        return False, float('inf')
+
     def set_armed(self, armed: bool) -> None:
         with self.lock:
             self.armed = bool(armed)
+            self._want_armed = bool(armed)
             self.teleop_v = 0.0
             self.teleop_w = 0.0
-        if not self._node:
-            return
-        if armed:
-            if self._teleop_pub is None:
-                self._teleop_pub = self._node.create_publisher(self._Twist, '/cmd_vel', 10)
-        else:
-            if self._teleop_pub is not None:
-                try:
-                    self._teleop_pub.publish(self._Twist())
-                    self._node.destroy_publisher(self._teleop_pub)
-                except Exception:
-                    pass
-                self._teleop_pub = None
+            self._tof_guard_tripped = False
 
     def _teleop_tick(self) -> None:
+        self._reconcile_ros_entities()
+        blocked_log = None
         with self.lock:
             armed = self.armed and not self.estop_latched and self.proc_kind == 'manual'
             v, w = self.teleop_v, self.teleop_w
-        if armed and self._teleop_pub is not None and (v != 0.0 or w != 0.0):
+            if armed and v > 0.0:
+                blocked, b_dist = self._tof_blocked_locked()
+                if blocked:
+                    v = 0.0
+                    self.teleop_v = 0.0
+                    if not self._tof_guard_tripped:
+                        self._tof_guard_tripped = True
+                        blocked_log = f'[ToF Guard] STOP — obstacle at {b_dist:.2f} m <= {self.tof_guard_m:.2f} m (forward blocked; reverse/turn allowed).'
+                else:
+                    self._tof_guard_tripped = False
+            else:
+                self._tof_guard_tripped = False
+            pub = self._teleop_pub
+        if blocked_log:
+            say('log', lines=[blocked_log])
+            if pub is not None:
+                tw = self._Twist()
+                tw.linear.x = 0.0
+                tw.angular.z = float(w)
+                pub.publish(tw)
+            return
+        if armed and pub is not None and (v != 0.0 or w != 0.0):
             tw = self._Twist()
             tw.linear.x = float(v)
             tw.angular.z = float(w)
-            self._teleop_pub.publish(tw)
+            pub.publish(tw)
 
     def publish_estop(self, active: bool) -> None:
         with self.lock:
@@ -288,7 +362,7 @@ class PiAgent:
             m.data = json.dumps(payload, separators=(',', ':'))
             self._goto_pub.publish(m)
 
-    def stop_proc(self, kill_all: bool = False) -> None:
+    def stop_proc(self, kill_all: bool = False, notify: bool = True) -> None:
         self.set_armed(False)
         proc = self.proc
         self.proc = None
@@ -306,12 +380,14 @@ class PiAgent:
         if kill_all:
             _safe_kill_ros()
         self.proc_kind = 'idle'
-        say('proc', kind='idle', running=False)
+        if notify:
+            say('proc', kind='idle', running=False)
 
     def _spawn(self, kind: str, shell_cmd: str) -> None:
-        self.stop_proc(kill_all=True)
+        self.stop_proc(kill_all=True, notify=False)
         with self.lock:
             self.data.clear()
+            self._tof_recent.clear()
         self.publish_estop(False)
 
         env = dict(os.environ, PYTHONUNBUFFERED='1', RCUTILS_COLORIZED_OUTPUT='0',
@@ -319,6 +395,7 @@ class PiAgent:
         env.pop('ROS_STATIC_PEERS', None)
 
         full_sh = (
+            'export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST && unset ROS_STATIC_PEERS && '
             'source /opt/ros/jazzy/setup.bash && '
             'if [ -f ~/camera_ws/install/setup.bash ]; then source ~/camera_ws/install/setup.bash; fi && '
             f'source {shlex.quote(WS)}/install/setup.bash && '
@@ -369,8 +446,8 @@ class PiAgent:
         enable_sw = 'true' if task == 2 else 'false'
         dist = float(cfg.get('target_distance_m', 10.02))
         lane = int(cfg.get('active_lane', 0 if task == 2 else 1))
-        det = float(cfg.get('obstacle_detect_dist_m', 0.90))
-        clr = float(cfg.get('obstacle_clear_dist_m', 1.00))
+        det = float(cfg.get('obstacle_detect_dist_m', 1.20 if task == 2 else 0.60))
+        clr = float(cfg.get('obstacle_clear_dist_m', 1.40 if task == 2 else 0.80))
         vc = float(cfg.get('v_cruise', 0.80 if mode == 'fast' else 0.55))
         vs = float(cfg.get('v_switch', 0.65 if mode == 'fast' else 0.36))
         cmd = (
@@ -407,7 +484,11 @@ class PiAgent:
 
     def start_manual(self, cfg: dict) -> None:
         self.set_video(False)
-        det = float(cfg.get('tof_guard_m', 0.35))
+        det = max(0.10, min(1.20, float(cfg.get('tof_guard_m', 0.35))))
+        with self.lock:
+            self.tof_guard_enabled = True
+            self.tof_guard_m = det
+            self._tof_guard_tripped = False
         clr = min(1.30, det + 0.10)
         cmd = (
             f'CFG_DIR={shlex.quote(CFG_DIR)} && '
@@ -438,34 +519,59 @@ class PiAgent:
             except ValueError:
                 continue
             op = cmd.get('op')
-            if op == 'start_race':
-                self.start_race(cmd.get('cfg', {}))
-            elif op == 'start_camera':
-                self.start_camera(cmd.get('cfg', {}))
-            elif op == 'start_manual':
-                self.start_manual(cmd.get('cfg', {}))
-            elif op == 'stop':
-                self.stop_proc(kill_all=bool(cmd.get('kill_all', False)))
-            elif op == 'estop':
-                self.publish_estop(bool(cmd.get('active', True)))
-            elif op == 'arm':
-                self.set_armed(bool(cmd.get('armed', False)))
-            elif op == 'teleop':
-                with self.lock:
-                    self.teleop_v = float(cmd.get('v', 0.0))
-                    self.teleop_w = float(cmd.get('w', 0.0))
-                if self._teleop_pub is not None and self.armed and not self.estop_latched:
-                    tw = self._Twist()
-                    tw.linear.x = self.teleop_v
-                    tw.angular.z = self.teleop_w
-                    self._teleop_pub.publish(tw)
-            elif op == 'goto':
-                self.send_goto(cmd.get('payload', {}))
-            elif op == 'video':
-                self.set_video(bool(cmd.get('enabled', False)))
-            elif op == 'cleanup':
-                self.stop_proc(kill_all=True)
-                say('log', lines=['[Pi] Remote ROS 2 cleanup complete.'])
+            try:
+                if op == 'start_race':
+                    self.start_race(cmd.get('cfg', {}))
+                elif op == 'start_camera':
+                    self.start_camera(cmd.get('cfg', {}))
+                elif op == 'start_manual':
+                    self.start_manual(cmd.get('cfg', {}))
+                elif op == 'stop':
+                    self.stop_proc(kill_all=bool(cmd.get('kill_all', False)))
+                elif op == 'estop':
+                    self.publish_estop(bool(cmd.get('active', True)))
+                elif op == 'arm':
+                    self.set_armed(bool(cmd.get('armed', False)))
+                elif op == 'teleop':
+                    v_cmd = max(-0.74, min(0.74, float(cmd.get('v', 0.0))))
+                    w_cmd = max(-3.50, min(3.50, float(cmd.get('w', 0.0))))
+                    blocked_msg = None
+                    with self.lock:
+                        prev = (self.teleop_v, self.teleop_w)
+                        if v_cmd > 0.0:
+                            blocked, b_dist = self._tof_blocked_locked()
+                            if blocked:
+                                v_cmd = 0.0
+                                blocked_msg = f'[ToF Guard] Blocked forward cmd (obstacle at {b_dist:.2f} m <= {self.tof_guard_m:.2f} m).'
+                        self.teleop_v = v_cmd
+                        self.teleop_w = w_cmd
+                    if blocked_msg:
+                        say('log', lines=[blocked_msg])
+                    if (abs(v_cmd) > 1e-3 or abs(w_cmd) > 1e-3) and self._goto_pub is not None:
+                        m = self._String()
+                        m.data = json.dumps({'cmd': 'cancel', 'reason': 'Manual override'})
+                        self._goto_pub.publish(m)
+                    if self._teleop_pub is not None and self.armed and not self.estop_latched:
+                        tw = self._Twist()
+                        tw.linear.x = v_cmd
+                        tw.angular.z = w_cmd
+                        self._teleop_pub.publish(tw)
+                        if (round(v_cmd, 2), round(w_cmd, 2)) != (round(prev[0], 2), round(prev[1], 2)):
+                            say('log', lines=[f'[Manual] /cmd_vel -> v={v_cmd:+.2f} m/s, w={w_cmd:+.2f} rad/s'])
+                elif op == 'goto':
+                    payload = cmd.get('payload', {})
+                    if payload.get('cmd') == 'set_tof_guard':
+                        with self.lock:
+                            self.tof_guard_enabled = bool(payload.get('enabled', True))
+                            self.tof_guard_m = max(0.10, min(1.20, float(payload.get('dist_m', 0.35))))
+                    self.send_goto(payload)
+                elif op == 'video':
+                    self.set_video(bool(cmd.get('enabled', False)))
+                elif op == 'cleanup':
+                    self.stop_proc(kill_all=True)
+                    say('log', lines=['[Pi] Remote ROS 2 cleanup complete.'])
+            except Exception as exc:
+                say('log', lines=[f'[PiAgent ERROR] op={op}: {exc}'])
 
     def run(self) -> None:
         say('hello', workspace=WS, host=os.uname().nodename)
@@ -489,7 +595,7 @@ class PiAgent:
             elif now - last_beat > 1.2:
                 say('here')
                 last_beat = now
-            time.sleep(0.05)
+            time.sleep(0.08)  # 12.5 Hz clean telemetry (low Pi CPU; 3D viewer interpolates smoothly at 60 FPS)
 
 
 if __name__ == '__main__':

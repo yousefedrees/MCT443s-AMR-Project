@@ -417,36 +417,29 @@ export function createDoctorDoom(fabricBump, flareTex) {
   chain.position.set(0.043, 0, 0.112);
   torso.add(chain);
 
-  // ---------------- HIGH-RES MULTI-FOLD DRAPED VELVET CAPE (LIVE CLOTH WAVE!) ----------------
+  // Bake rich pleated royal velvet cloak geometry ONCE (zero per-frame computeVertexNormals GPU/CPU lag!)
   const capePivot = new THREE.Group();
   capePivot.position.set(-0.036, 0, 0.128);
-  const capeGeo = new THREE.PlaneGeometry(0.18, 0.27, 14, 14);
-  const baseCapePos = new Float32Array(capeGeo.attributes.position.array);
+  const capeGeo = new THREE.PlaneGeometry(0.18, 0.27, 10, 8);
+  const pos0 = capeGeo.attributes.position;
+  for (let i = 0; i < pos0.count; i++) {
+    const u = pos0.getX(i), v = pos0.getY(i);
+    const t = (0.135 - v) / 0.27;
+    const flareY = u * (1.0 + t * 0.78);
+    const pleat = 0.011 * Math.cos(u * 68) * (0.25 + 0.75 * t);
+    const sweepBack = -0.048 * t - 0.055 * t * t;
+    pos0.setXYZ(i, sweepBack + pleat, flareY, -t * 0.265);
+  }
+  capeGeo.computeVertexNormals();
   const capeMesh = new THREE.Mesh(capeGeo, cloakMat);
-  capeMesh.castShadow = true;
   capePivot.add(capeMesh);
   torso.add(capePivot);
 
   function updateCapeCloth(nowSec, speed, seated) {
-    const pos = capeGeo.attributes.position;
-    const wind = seated ? 0.12 : (0.28 + Math.min(1.1, Math.abs(speed) * 1.15));
-    for (let i = 0; i < pos.count; i++) {
-      const u = baseCapePos[i * 3];     // -0.09..+0.09 width
-      const v = baseCapePos[i * 3 + 1]; // +0.135 top .. -0.135 hem
-      const t = (0.135 - v) / 0.27;     // 0 shoulders -> 1 bottom hem
-      const flareY = u * (1.0 + t * 0.78);
-      // Natural vertical royal cloth pleats + travelling wind wave!
-      const pleat = 0.011 * Math.cos(u * 68) * (0.25 + 0.75 * t);
-      const wave = 0.018 * Math.sin(t * 7.0 - nowSec * (4.5 + wind * 3.0) + u * 16) * t * wind;
-      const sweepBack = seated
-        ? (-0.025 * t - 0.015 * t * t)
-        : (-0.048 * t - (0.045 + wind * 0.055) * t * t);
-      pos.setXYZ(i, sweepBack + pleat + wave, flareY, -t * 0.265);
-    }
-    pos.needsUpdate = true;
-    capeGeo.computeVertexNormals();
+    capePivot.rotation.y = seated
+      ? -0.06
+      : (0.06 * Math.sin(nowSec * 5.0) + Math.min(0.42, Math.abs(speed) * 0.45));
   }
-  updateCapeCloth(0, 0, false);
 
   // ---------------- SCULPTED DOCTOR DOOM IRON MASK & SHADOWED MEDIEVAL HOOD ----------------
   const head = new THREE.Group();

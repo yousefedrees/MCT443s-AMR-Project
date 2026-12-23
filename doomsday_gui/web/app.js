@@ -301,8 +301,8 @@ function applyPreset(name) {
   $('inp-vswitch').value = isFast ? '0.65' : '0.36';
   $('sel-lane').value = isT2 ? '0' : '1';
   $('inp-dist').value = '10.02';
-  $('inp-det').value = '0.90';
-  $('inp-clr').value = '1.00';
+  $('inp-det').value = isT2 ? '1.20' : '0.60';
+  $('inp-clr').value = isT2 ? '1.40' : '0.80';
   post('/api/config', readRaceConfig());
 }
 
@@ -492,10 +492,16 @@ document.querySelectorAll('.dock-tab').forEach(btn => {
   });
 });
 
-// Presets & Config live sync
+// Presets & Config live sync (matches run_gui.py auto-updating ToF Det/Clr & lane on Task change)
 document.querySelectorAll('.preset-btn').forEach(btn => btn.addEventListener('click', () => applyPreset(btn.dataset.preset)));
 document.querySelectorAll('input[name="task"], #sel-mode, #sel-lane, #inp-dist').forEach(el => {
   el.addEventListener('change', () => {
+    if (el.name === 'task') {
+      const isT2 = Number(el.value) === 2;
+      $('inp-det').value = isT2 ? '1.20' : '0.60';
+      $('inp-clr').value = isT2 ? '1.40' : '0.80';
+      $('sel-lane').value = isT2 ? '0' : '1';
+    }
     if (el.id === 'sel-mode') {
       const fast = el.value === 'fast';
       $('inp-vcruise').value = fast ? '0.80' : '0.55';
@@ -540,19 +546,26 @@ $('btn-test-ssh').addEventListener('click', () => post('/api/test_ssh', { pi_hos
 $('btn-cleanup').addEventListener('click', () => post('/api/cleanup'));
 
 // Mission actions
-$('btn-launch').addEventListener('click', () => {
+function logGuiWarn(msg) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  appendLogs([{ ts, lvl: 'warn', text: `[GUI] ${msg}` }]);
+}
+
+$('btn-launch').addEventListener('click', async () => {
   sfx._readyCtx();
   scene.remountDoom();
   scene.setView(scene.view);
-  post('/api/start_race', readRaceConfig());
+  const r = await post('/api/start_race', readRaceConfig());
+  if (r && r.ok === false && r.error) logGuiWarn(r.error);
 });
 $('btn-stop').addEventListener('click', () => post('/api/stop'));
-$('btn-camera').addEventListener('click', () => {
+$('btn-camera').addEventListener('click', async () => {
   if (lastTwin?.running && lastTwin?.proc_kind === 'camera') {
     $('bev-pip').hidden = true;
     post('/api/stop');
   } else {
-    post('/api/start_camera', readRaceConfig());
+    const r = await post('/api/start_camera', readRaceConfig());
+    if (r && r.ok === false && r.error) logGuiWarn(r.error);
   }
 });
 $('chk-video').addEventListener('change', () => {
@@ -571,19 +584,79 @@ $('btn-estop').addEventListener('click', () => post('/api/estop', { active: true
 $('btn-release-estop').addEventListener('click', () => post('/api/estop', { active: false }));
 
 // Manual Drive & Go-To Pose
-$('btn-bridge').addEventListener('click', () => {
+$('btn-bridge').addEventListener('click', async () => {
   if (lastTwin?.running && lastTwin?.proc_kind === 'manual') {
     post('/api/stop');
   } else {
-    post('/api/start_manual', { tof_guard_m: Number($('gt-tof').value) });
+    const r = await post('/api/start_manual', { tof_guard_m: Number($('gt-tof').value) });
+    if (r && r.ok === false && r.error) logGuiWarn(r.error);
   }
 });
 $('btn-zero').addEventListener('click', () => post('/api/zero_origin'));
-$('chk-arm').addEventListener('change', () => post('/api/arm', { armed: $('chk-arm').checked }));
-$('rng-speed').addEventListener('input', () => { $('lbl-speed').textContent = `${Number($('rng-speed').value).toFixed(2)} m/s`; });
-$('rng-turn').addEventListener('input', () => { $('lbl-turn').textContent = `${Number($('rng-turn').value).toFixed(2)} rad/s`; });
+$('chk-arm').addEventListener('change', async () => {
+  const armed = $('chk-arm').checked;
+  $('chk-arm').blur(); // release focus so W/A/S/D and Arrow keys work immediately!
+  if (!armed) {
+    activeDpadDir = null;
+    heldKeys.clear();
+  }
+  const r = await post('/api/arm', { armed });
+  if (r && r.ok === false) {
+    $('chk-arm').checked = false;
+    if (r.error) logGuiWarn(r.error);
+  }
+});
+$('chk-latch').addEventListener('change', () => { $('chk-latch').blur(); });
+
+let activeDpadDir = null;
+let activeGoalId = null;
+const heldKeys = new Set();
+
+function pushActiveTeleop() {
+  if (!lastTwin?.manual_armed) return;
+  const vMag = Number($('rng-speed').value);
+  const wMag = Number($('rng-turn').value);
+
+  // Support simultaneous W/S + A/D keyboard driving OR D-pad button
+  if (heldKeys.size > 0) {
+    let v = 0, w = 0;
+    if (heldKeys.has('KeyW') || heldKeys.has('ArrowUp')) v += vMag;
+    if (heldKeys.has('KeyS') || heldKeys.has('ArrowDown')) v -= vMag;
+    if (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft')) w += wMag;
+    if (heldKeys.has('KeyD') || heldKeys.has('ArrowRight')) w -= wMag;
+    post('/api/teleop', { v, w });
+    return;
+  }
+  if (activeDpadDir && activeDpadDir !== 'stop') {
+    const map = { fwd: [vMag, 0], back: [-vMag, 0], left: [0, wMag], right: [0, -wMag] };
+    const [cv, cw] = map[activeDpadDir] || [0, 0];
+    post('/api/teleop', { v: cv, w: cw });
+  }
+}
+
+$('rng-speed').addEventListener('input', () => {
+  $('lbl-speed').textContent = `${Number($('rng-speed').value).toFixed(2)} m/s`;
+  pushActiveTeleop();
+});
+$('rng-speed').addEventListener('change', () => { $('rng-speed').blur(); });
+
+$('rng-turn').addEventListener('input', () => {
+  const rate = Number($('rng-turn').value);
+  $('lbl-turn').textContent = `${rate.toFixed(2)} rad/s`;
+  // Live-update active manual turn OR active on-Pi Go-To turn limit!
+  pushActiveTeleop();
+  if (lastTwin?.goto_active && activeGoalId) {
+    post('/api/goto', { cmd: 'set_turn_limit', goal_id: activeGoalId, w_max: rate });
+  }
+});
+$('rng-turn').addEventListener('change', () => { $('rng-turn').blur(); });
 
 function sendDir(dir) {
+  if (dir !== 'stop' && !(lastTwin?.manual_armed || $('chk-arm').checked)) {
+    logGuiWarn('Check "Arm Manual Drive (W/A/S/D)" first before driving.');
+    return;
+  }
+  activeDpadDir = dir === 'stop' ? null : dir;
   const v = Number($('rng-speed').value);
   const w = Number($('rng-turn').value);
   const map = { fwd: [v, 0], back: [-v, 0], left: [0, w], right: [0, -w], stop: [0, 0] };
@@ -599,16 +672,20 @@ document.querySelectorAll('#dpad button').forEach(btn => {
     sendDir(dir);
   });
   const release = () => {
+    if (!btn.classList.contains('pressed')) return;
     btn.classList.remove('pressed');
     if (dir !== 'stop' && !$('chk-latch').checked) sendDir('stop');
   };
   btn.addEventListener('pointerup', release);
   btn.addEventListener('pointerleave', release);
+  btn.addEventListener('pointercancel', release);
 });
 
 $('btn-goto').addEventListener('click', () => {
+  activeGoalId = `g_${Date.now()}`;
   post('/api/goto', {
     cmd: 'go',
+    goal_id: activeGoalId,
     x: Number($('gt-x').value),
     y: Number($('gt-y').value),
     theta_deg: Number($('gt-th').value),
@@ -621,36 +698,62 @@ $('btn-goto').addEventListener('click', () => {
   });
 });
 $('btn-goto-origin').addEventListener('click', () => {
+  activeGoalId = `g_${Date.now()}`;
   post('/api/goto', {
-    cmd: 'go', x: 0, y: 0, theta_deg: 0, match_theta: true, relative: false,
+    cmd: 'go', goal_id: activeGoalId, x: 0, y: 0, theta_deg: 0, match_theta: true, relative: false,
     v_max: Number($('rng-speed').value), w_max: Number($('rng-turn').value),
     tof_guard: true, tof_dist_m: Number($('gt-tof').value),
   });
 });
 $('btn-goto-cancel').addEventListener('click', () => post('/api/goto', { cmd: 'cancel', reason: 'Cancelled' }));
+$('gt-tof').addEventListener('change', () => {
+  post('/api/goto', { cmd: 'set_tof_guard', enabled: true, dist_m: Number($('gt-tof').value) });
+});
 
 // Keyboard shortcuts: Space/Escape = Global E-STOP, W/A/S/D + Arrows = Manual Teleop when armed
-const heldKeys = new Set();
+function isTypingElement(el) {
+  if (!el) return false;
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  if (el.tagName === 'INPUT') {
+    const t = (el.type || 'text').toLowerCase();
+    return !['checkbox', 'range', 'radio', 'button', 'submit'].includes(t);
+  }
+  return false;
+}
+
+const DRIVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 window.addEventListener('keydown', e => {
-  if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  if (isTypingElement(e.target)) return;
   if (e.code === 'Space' || e.code === 'Escape') {
     e.preventDefault();
+    activeDpadDir = null;
+    heldKeys.clear();
     post('/api/estop', { active: true });
     return;
   }
-  if (!lastTwin?.manual_armed) return;
-  const dirMap = { KeyW: 'fwd', ArrowUp: 'fwd', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
-  const dir = dirMap[e.code];
-  if (dir && !heldKeys.has(e.code)) {
-    e.preventDefault();
+  if (!DRIVE_CODES.has(e.code)) return;
+  if (!(lastTwin?.manual_armed || $('chk-arm').checked)) return;
+  e.preventDefault();
+  if (!heldKeys.has(e.code)) {
     heldKeys.add(e.code);
-    sendDir(dir);
+    activeDpadDir = null;
+    pushActiveTeleop();
   }
 });
 window.addEventListener('keyup', e => {
   if (heldKeys.has(e.code)) {
     heldKeys.delete(e.code);
-    if (heldKeys.size === 0 && !$('chk-latch').checked) sendDir('stop');
+    if (heldKeys.size === 0) {
+      if (!$('chk-latch').checked) sendDir('stop');
+    } else {
+      pushActiveTeleop();
+    }
+  }
+});
+window.addEventListener('blur', () => {
+  if (heldKeys.size > 0) {
+    heldKeys.clear();
+    sendDir('stop');
   }
 });
 

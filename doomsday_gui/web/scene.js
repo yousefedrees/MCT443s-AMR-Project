@@ -241,10 +241,9 @@ export class DoomsdayScene {
     this.task = 2;
 
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.gl.shadowMap.enabled = true;
-    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.gl.shadowMap.enabled = false; // Disable heavy 110k-tri STL shadow pass for silky 60 FPS!
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
-    this.gl.toneMappingExposure = 1.08;
+    this.gl.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#09110e');
@@ -661,6 +660,14 @@ export class DoomsdayScene {
   _buildRobot() {
     this.robot = new THREE.Group();
     this.world.add(this.robot);
+
+    // Soft contact shadow directly under the 4WD robot (zero GPU cost vs 110k-tri shadow map!)
+    const rShad = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.48, 0.38),
+      new THREE.MeshBasicMaterial({ map: this.smokeTex, color: '#000000', transparent: true, opacity: 0.72, depthWrite: false })
+    );
+    rShad.position.z = 0.006;
+    this.robot.add(rShad);
 
     this.baseLink = new THREE.Group();
     this.baseLink.position.z = WHEEL_R;
@@ -1101,9 +1108,13 @@ export class DoomsdayScene {
     }
 
     if (Array.isArray(t.trail) && t.trail.length >= 2) {
-      this.trailGeom.setFromPoints(t.trail.map(p => new THREE.Vector3(p[0], p[1], 0.014)));
+      if (t.trail.length !== this._lastTrailLen) {
+        this._lastTrailLen = t.trail.length;
+        this.trailGeom.setFromPoints(t.trail.map(p => new THREE.Vector3(p[0], p[1], 0.014)));
+      }
       this.trailLine.visible = true;
     } else {
+      this._lastTrailLen = 0;
       this.trailLine.visible = false;
     }
 
@@ -1156,7 +1167,7 @@ export class DoomsdayScene {
     if (!parent) return;
     const w = parent.clientWidth, h = parent.clientHeight;
     if (!w || !h) return;
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     this.gl.setSize(w, h, false);
     this.cam.aspect = w / h;
     this.cam.updateProjectionMatrix();

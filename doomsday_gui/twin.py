@@ -23,8 +23,8 @@ from typing import Any, Optional
 LANE_WIDTH_M = 0.40
 TRACK_DEFAULT_M = 10.02
 TOF_FRONT_OFFSET_M = 0.1925
-TOF_MAP_MIN_M = 0.05
-TOF_MAP_MAX_M = 1.18
+TOF_MAP_MIN_M = 0.06
+TOF_MAP_MAX_M = 0.92  # Stay well below VL53L0X ~1.15 m floor-reflection cone
 
 
 def _wrap(a: float) -> float:
@@ -50,7 +50,7 @@ def _lane_center_y(lane: int, two_lanes: bool) -> float:
 
 
 class WallMap:
-    """Lightweight spatially-hashed 2D ToF wall accumulator for Manual Drive 3D visualization."""
+    """Glitch-filtered spatially-hashed 2D ToF wall accumulator for Manual Drive."""
 
     def __init__(self, cell_m: float = 0.06, max_points: int = 400) -> None:
         self.cell_m = cell_m
@@ -63,25 +63,48 @@ class WallMap:
         self.version += 1
 
     def update(self, mx: float, my: float, myaw: float, dist_m: Optional[float]) -> None:
-        if dist_m is None or not (TOF_MAP_MIN_M < dist_m < TOF_MAP_MAX_M):
-            return
         ux, uy = math.cos(myaw), math.sin(myaw)
-        wx = mx + (TOF_FRONT_OFFSET_M + dist_m) * ux
-        wy = my + (TOF_FRONT_OFFSET_M + dist_m) * uy
+        sx = mx + TOF_FRONT_OFFSET_M * ux
+        sy = my + TOF_FRONT_OFFSET_M * uy
+        has_hit = dist_m is not None and (TOF_MAP_MIN_M < dist_m < TOF_MAP_MAX_M)
+        clear_limit = (dist_m - 0.14) if has_hit else 0.90
+
+        # Ray-clear stale/phantom hits along the clear central beam core
+        if clear_limit > 0.10 and self.grid:
+            to_del = []
+            for key, pt in self.grid.items():
+                dx, dy = pt[0] - sx, pt[1] - sy
+                along = dx * ux + dy * uy
+                if 0.08 < along < clear_limit:
+                    perp = abs(-dx * uy + dy * ux)
+                    if perp < 0.06:
+                        pt[2] -= 1.0
+                        if pt[2] <= 0.0:
+                            to_del.append(key)
+            if to_del:
+                for k in to_del:
+                    self.grid.pop(k, None)
+                self.version += 1
+
+        if not has_hit:
+            return
+        wx = sx + dist_m * ux
+        wy = sy + dist_m * uy
         key = (int(math.floor(wx / self.cell_m)), int(math.floor(wy / self.cell_m)))
         pt = self.grid.get(key)
         if pt is not None:
             pt[0] += 0.25 * (wx - pt[0])
             pt[1] += 0.25 * (wy - pt[1])
-            pt[2] = min(12.0, pt[2] + 1.0)
+            pt[2] = min(15.0, pt[2] + 1.0)
         else:
-            self.grid[key] = [wx, wy, 3.0]
+            self.grid[key] = [wx, wy, 1.0]
             if len(self.grid) > self.max_points:
                 self.grid.pop(next(iter(self.grid)), None)
             self.version += 1
 
     def points_list(self) -> list[list[float]]:
-        return [[round(p[0], 3), round(p[1], 3)] for p in self.grid.values()]
+        # Require >= 4 consistent filtered hits to reject VL53L0X floor/IR ghosts
+        return [[round(p[0], 3), round(p[1], 3)] for p in self.grid.values() if p[2] >= 4.0]
 
 
 class DigitalTwin:
@@ -94,8 +117,8 @@ class DigitalTwin:
         self.configured_lane: int = 0  # 0=Auto, +1=Right, -1=Left
         self.v_cruise: float = 0.80
         self.v_switch: float = 0.65
-        self.det_dist_m: float = 0.90
-        self.clr_dist_m: float = 1.00
+        self.det_dist_m: float = 1.20
+        self.clr_dist_m: float = 1.40
 
         self.proc_kind: str = 'idle'  # idle | race | camera | manual
         self.running: bool = False
@@ -164,10 +187,9 @@ class DigitalTwin:
         self.trail: deque[list[float]] = deque(maxlen=900)
         self.wall_map.clear()
 
-        # Pre-seed standard Task 2 obstacles at 4.0 m (start lane) and 8.0 m (opposite lane),
-        # updated live if real ToF detects an obstacle at a different distance!
+        # Pre-seed standard Task 2 obstacles at 4.0 m & 8.0 m ONLY outside Manual Drive mode
         self.obstacles: list[dict[str, Any]] = []
-        if two_lanes:
+        if two_lanes and self.proc_kind != 'manual':
             first_lane = init_lane if init_lane in (-1, 1) else 1
             second_lane = -first_lane
             self.obstacles = [
@@ -367,8 +389,9 @@ class DigitalTwin:
                     self.ekf_w = w
                 self._update_pose(x, y, yaw, self.ekf_v, self.ekf_w)
 
-        if self.proc_kind == 'manual' and self.tof_m is not None:
-            self.wall_map.update(self.plot_x, self.plot_y, self.plot_yaw, self.tof_m)
+        if self.proc_kind == 'manual':
+            # Use median-filtered obstacle_node range (obs_dist) to reject VL53L0X floor/IR spikes!
+            self.wall_map.update(self.plot_x, self.plot_y, self.plot_yaw, self.obs_dist)
 
         # Report run completion once for scorecard
         if self.state in ('FINISHED', 'EMERGENCY_STOP') and self.move_start_wall is not None and not self.run_finished_reported:

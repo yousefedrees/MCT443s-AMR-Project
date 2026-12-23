@@ -261,16 +261,19 @@ class DoomsdayApp:
     # --- SSE fanout ---
     def broadcast(self, event: str, data: Any) -> None:
         payload = f'event: {event}\ndata: {json.dumps(data, separators=(",", ":"))}\n\n'
-        dead = []
         with self.lock:
-            for q in self.clients:
+            for q in list(self.clients):
                 try:
                     q.put_nowait(payload)
                 except queue.Full:
-                    dead.append(q)
-            for q in dead:
-                if q in self.clients:
-                    self.clients.remove(q)
+                    # Never permanently drop a live SSE client; drop stale queued item or skip frame
+                    if event == 'frame':
+                        continue
+                    try:
+                        q.get_nowait()
+                        q.put_nowait(payload)
+                    except (queue.Empty, queue.Full):
+                        pass
 
     def add_log(self, lines: list[str]) -> None:
         ts = time.strftime('%H:%M:%S')
