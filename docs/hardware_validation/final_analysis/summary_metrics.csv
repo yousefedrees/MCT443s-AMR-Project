@@ -1,0 +1,3 @@
+run_id,status,completion_time_s,ekf_distance_m,ey_rmse_cm,ey_max_cm,epsi_rmse_deg,num_switches,sw1_dur_s,sw2_dur_s,sw1_min_tof_m,sw2_min_tof_m,min_measured_tof_m,ekf_vs_raw_odom_rmse_cm,max_ekf_vx_mps,max_ekf_wz_radps,fsm_transitions
+t1_fast_run1,FINISHED,13.796,10.033,1.95,6.07,1.88,0,,,,,2.0,34.12,0.87,0.465,LANE_FOLLOW -> FINISH_COAST -> FINISHED
+t2_fast_run1,FINISHED,15.92,10.236,0.61,3.36,0.81,2,2.2,2.05,0.566,0.397,0.397,28.08,0.873,1.529,LANE_FOLLOW -> SWITCH_INITIATE -> SWITCH_TRANSITION -> LANE_SETTLE -> LANE_FOLLOW -> SWITCH_INITIATE -> SWITCH_TRANSITION -> LANE_SETTLE -> LANE_FOLLOW -> FINISH_COAST -> FINISHED
