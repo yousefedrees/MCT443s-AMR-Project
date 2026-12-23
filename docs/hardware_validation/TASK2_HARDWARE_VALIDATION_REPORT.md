@@ -4,6 +4,11 @@
 **Platform:** Raspberry Pi 4 (ROS 2 Jazzy) + ESP32 DevKit (`/dev/ttyUSB0`, 230400 baud) + Hiwonder SA8870C 4-Channel Motor Driver (I2C `0x34`) + 4× GA25-370 (12V, 250 RPM, 1:34, 1500 PPR) + MPU6050 IMU (`0x68`) + VL53L0X ToF (`0x29`) + OV5647 CSI Camera  
 **Scope:** End-to-end physical hardware tuning and validation of **Task 2 (autonomous 2-lane following + ToF-triggered lane switching around two `40 cm` wide obstacles)** on both the **8.0 m** practice track and the full **10.02 m** competition track (`brake_after_target: true`).
 
+> [!NOTE]
+> **Historical Hardware Validation Record (2026-12-18 / 2026-12-20) & Terminology Note:** The tables below preserve the validated `0.74 / 0.58 m/s` physical runs on the 8.0 m and 10.02 m tracks (`fast_mode.yaml` defaults were subsequently raised to `0.80 / 0.65 m/s` with CLI override support). Final 3-run physical 10.0 m competition validation under the finalized configurations is tracked in [FINAL_PHYSICAL_EXPERIMENT_GUIDE.md](FINAL_PHYSICAL_EXPERIMENT_GUIDE.md) (**Pending Final Physical Validation**).
+>
+> **Measured ToF Range vs. Geometric Obstacle Clearance:** Columns labeled `min_ToF` report the **forward calibrated VL53L0X ToF range** recorded while turning past the obstacle (front-edge sensor distance along the `+X` beam), which is distinct from true **minimum 2D geometric OBB side/corner clearance** (which requires ground-truth pose or independent physical measurement).
+
 > [!IMPORTANT]
 > **Task 2 Hardware Verdict: PASS (Both Left & Right Starting Lanes)**  
 > Compared to the Run #1 fresh baseline (`17.69 s` over `8.0 m`), iterative ESP32 inner-loop + ROS 2 S-curve optimization cut completion time by **`~4.0 s`** down to **`13.58–13.75 s`** on fresh battery (`14.30–14.55 s` under late-session battery sag) with **0 obstacle hits**, **0 false stops**, **0 outer-tape overshoots**, `0.55–0.86 m` typical ToF clearance, and **`0.84–0.98 cm`** post-switch `e_y` RMSE.

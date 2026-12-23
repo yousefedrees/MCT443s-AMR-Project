@@ -13,10 +13,10 @@ Follow these phases **in exact order**. Each phase builds on the previous one (f
 |---|---|---|---|---:|
 | **Phase 0** | Laptop ↔ Headless Pi 4 Wi-Fi / SSH / DDS | `~/.bashrc` | One-time setup | 5 min |
 | **Phase 1** | Wheels-Lifted Bench Safety, Polarity & E-STOP | *(Verification only)* | **Do before every first power-on** | 3 min |
-| **Phase 2** | MPU6050 6-DOF IMU (Gyro Bias + 360° Z-Scale) | `config/imu_calib.yaml` | Already calibrated *(re-verify if remounted)* | 3 min |
-| **Phase 3** | 4WD Wheel Encoders (`r_eff` + Skid-Steer `b_eff`) | `config/encoder_calib.yaml` | **PENDING — must run on floor** | 5 min |
-| **Phase 4** | VL53L0X 1D ToF LiDAR (Spot-Check / 9-Point Calib) | `config/tof_calib.yaml` | Already calibrated (`-26.6 mm`, `-47.9%` RMSE) | 2–10 min |
-| **Phase 5** | OV5647 Camera Hall Lighting & BEV Ground-Plane | `config/lane_vision.yaml` | Tuned for sim *(tune 30 s in real hall)* | 3 min |
+| **Phase 2** | MPU6050 6-DOF IMU (Gyro Bias + 360° Z-Scale) | `config/imu_calib.yaml` | **Calibrated** (`gyro_z_scale = 1.00076`; re-verify if remounted) | 3 min |
+| **Phase 3** | 4WD Wheel Encoders (`r_eff` + Skid-Steer `b_eff`) | `config/encoder_calib.yaml` | **Calibrated** (`r_L/r_R = 0.04232/0.04234 m`, `b_eff = 0.4289 m`) | 5 min |
+| **Phase 4** | VL53L0X 1D ToF LiDAR (Spot-Check / 9-Point Calib) | `config/tof_calib.yaml` | **Calibrated** (`-26.6 mm`, `-47.9%` RMSE) | 2–10 min |
+| **Phase 5** | OV5647 Camera Hall Lighting & BEV Ground-Plane | `config/lane_vision.yaml` | **Calibrated** *(re-check 30 s under competition hall lighting)* | 3 min |
 | **Phase 6** | Final Sync & Safe-Mode Track Verification | All YAMLs on Pi 4 | Ready after Phases 1–5 | 5 min |
 
 > **What You Need Physically:**
@@ -113,7 +113,7 @@ In the **top bar** of `hw_gui`:
 
 ## Phase 2: MPU6050 IMU Calibration (`Tab 2` → `imu_calib.yaml`)
 
-> **Note:** `imu_calib.yaml` is already calibrated (`gyro_bias` + `gyro_z_scale = 1.02172`). Re-run this phase if you changed the IMU board, remounted it on the chassis, or want fresh temperature-matched bias values.
+> **Note:** `imu_calib.yaml` is already calibrated (`gyro_bias` + `gyro_z_scale = 1.00076`). Re-run this phase if you changed the IMU board, remounted it on the chassis, or want fresh temperature-matched bias values.
 
 ### 2.1 Start Bridge in RAW IMU Mode
 1. In **Tab 1**, click **`■ Stop Remote/Local Nodes`** if the bridge is running.
@@ -146,7 +146,7 @@ In the **top bar** of `hw_gui`:
 
 ## Phase 3: 4WD Wheel Encoders & Skid-Steer Calibration (`Tab 2` → `encoder_calib.yaml`)
 
-> **Why This Phase Is Essential:** `encoder_calib.yaml` is currently `PENDING_PHYSICAL_HARDWARE`. On a 4WD skid-steer robot, tire compression slightly changes the effective wheel radius `r_eff` (nominal `0.0420 m`), and lateral tire scrubbing during turns makes the effective skid-steer track width `b_eff` larger than the geometric wheel separation (`0.2570 m` nominal — typically `b_eff ≈ 0.28–0.36 m`, i.e., `Eb ≈ 1.10–1.40`).
+> **Why This Phase Is Essential:** `encoder_calib.yaml` is already calibrated on the physical robot (`CALIBRATED_PHYSICAL_HARDWARE`: `r_L = 0.042322 m`, `r_R = 0.042342 m`, `b_eff = 0.4289 m`, `Eb = 1.6688`). Re-run this phase only if you change tires, floor surface, or couplers. On a 4WD skid-steer robot, tire compression changes the effective wheel radius `r_eff` (nominal `0.0420 m`), and lateral tire scrubbing during turns makes the effective skid-steer track width `b_eff` significantly larger than the geometric wheel separation (`0.2570 m` nominal).
 
 ### 3.1 Start Bridge in RAW Encoder + Calibrated IMU Mode
 1. In **Tab 1**, click **`■ Stop Remote/Local Nodes`**.

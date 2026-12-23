@@ -52,22 +52,25 @@ MCT443s-AMR-Project/
 
 ---
 
-## Verified Physical Hardware Performance (Raspberry Pi 4 + ESP32 · 8.0 m & Full 10.02 m Track · 0 Collisions)
+## Verified Physical Hardware Performance (Historical 2026-12-18/20 Runs · Final 3-Run 10 m Validation Pending)
 
-| Task & Profile | 8.0 m Practice | Full 10.02 m Track | Lateral `e_y` RMSE | Obstacle Clearance | Report |
+| Task & Profile | 8.0 m Practice | 10.02 m Track | Lateral `e_y` RMSE | Measured ToF / Stop Gap | Report |
 |---|---:|---:|---:|---:|---|
-| **Task 1 · Safe Mode** (`0.55 m/s`) | `15.0 s` | `~18.6 s` | `0.67 cm` (`0` touches) | `49.0 cm` (E-stop) | [Task 1 Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) |
-| **Task 1 · Fast Mode** (`0.72–0.75 m/s`) | **`11.5–12.0 s`** | **`~14.5 s`** | `0.86–1.23 cm` (`0` touches) | `21.8 cm` (E-stop @ `0.72 m/s`) | [Task 1 Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) |
-| **Task 2 · Fast Mode** (`0.74/0.58`, upgraded `0.80/0.65 m/s`, 2× `40 cm` obs) | **`13.58–13.75 s`** *(R & L)* | **`16.11–16.55 s`** *(auto-lane `0.90 s`)* | **`0.84–0.98 cm`** | **`0.55–0.86 m`** (`0` hits) | [Task 2 Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) |
+| **Task 1 · Safe Mode** (`0.55 m/s`) | `15.0 s` | `~18.6 s` *(proj.)* | `0.67 cm` (`0` touches) | `49.0 cm` physical E-stop gap | [Task 1 Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) |
+| **Task 1 · Fast Mode** (`0.72–0.75 m/s`) | **`11.5–12.0 s`** | **`~14.5 s`** *(proj.)* | `0.86–1.23 cm` (`0` touches) | `21.8 cm` ToF E-stop @ `0.72 m/s` | [Task 1 Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) |
+| **Task 2 · Fast Mode** (`0.74/0.58` validated; `0.80/0.65` default; 2× `40 cm` obs) | **`13.58–13.75 s`** *(R & L)* | **`16.11–16.55 s`** *(auto-lane `0.90 s`)* | **`0.84–0.98 cm`** | **`0.55–0.86 m`** *(measured ToF, `0` hits)* | [Task 2 Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) |
+| **Final 3-Run 10.0 m Physical Competition Set** (`safe_mode` & `fast_mode`) | — | **Pending Final Physical Validation** | **Pending** | **Pending** | [Experiment Guide](docs/hardware_validation/FINAL_PHYSICAL_EXPERIMENT_GUIDE.md) |
 
-## Verified Simulation Performance (Gazebo Harmonic · 4× GA25-370 · 0 Tape Touches · 0 Collisions)
+## Verified Simulation Performance (Finalized Gazebo Harmonic · 2026-12-23 · 0 Tape Touches · 0 Collisions)
 
-| Profile | Best Task 1 (10 m) | Best Task 2 (10 m + 2 Obs) | Combined Best | Outer Tape Touches | Min Obstacle Clearance |
-|---|---:|---:|---:|---:|---:|
-| **Safe Mode** (`0.35 / 0.25 m/s`) | `28.86 s` | `33.58 s` | `62.44 s` | `0` | `12.7 cm` |
-| **Fast Mode** (`0.95 / 0.60 m/s`, Best of 3) | **`10.92 s`** | **`13.14 s`** | **`24.06 s`** | **`0`** | **`6.5 cm`** |
+| Profile | Best Task 1 (10 m) | Best Task 2 (22 cm Obs) | Best Task 2 (40 cm HW Obs) | Combined Best (T1 + T2) | Outer Tape Touches | Min Geom. OBB Clearance (22 cm / 40 cm) |
+|---|---:|---:|---:|---:|---:|---:|
+| **Final Safe (`0.55 / 0.36 m/s`, `sim_safe_mode.yaml`)** | `18.38 s` *(avg `18.43 s`)* | `21.54 s` *(avg `21.55 s`)* | `21.44 s` | `39.92 s` | `0` | `12.1 cm` / `3.2 cm` |
+| **Final Fast (`0.80 / 0.65 m/s`, `sim_fast_mode.yaml`, `hard_estop=0.18`)** | **`12.78 s`** *(avg `12.78 s`)* | **`13.64 s`** *(avg `13.68 s`)* | **`13.64 s`** *(avg `13.72 s`)* | **`26.42 s`** | **`0`** | **`11.1 cm` / `2.3 cm`** |
 
-See [Simulation Results, Plots & 3-Run Benchmarks](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) and [Mathematical Modeling & Architecture](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md).
+*(Historical pre-sync Gazebo `0.35/0.25` & `0.95/0.60 m/s` benchmarks are preserved in [SIMULATION_RESULTS_AND_ANALYSIS.md](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md#7-historical-simulation-archive-pre-hardware-sync-035--025--095--060-ms).)*
+
+See [Simulation Results, Plots & 3-Run Benchmarks](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md), [Mathematical Modeling & Architecture](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md), and [Final Requirements Audit](docs/FINAL_REQUIREMENTS_AUDIT.md).
 
 ---
 
@@ -170,7 +173,7 @@ ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true target_
 - **Race setup** shows the selected preset. Editing a parameter clears the highlight when the settings no longer match a preset. Selecting a preset again restores its speeds and distances.
 - **Camera check** starts a preview with the motors off. **Launch run** stops the preview before starting the race. **Cancel** or **Space** cancels a pending launch. Space also sends E-STOP while the window has focus.
 - **Manual drive** opens the wall map and driving controls. Switching back to Race setup disarms manual drive. The bridge can stay active until stopped or replaced by a race.
-- **Turn** sets rotation speed in rad/s. **A** / **Left** turns counterclockwise (CCW, positive) and **D** / **Right** turns clockwise (CW, negative). Changes apply during held or latched turns. Press **X** to stop. Compare the command with the EKF or wheel encoder (ENC) estimate. For Go-To, Turn sets an upper limit (clamped to `0.35–1.80 rad/s` so the 4WD chassis does not stall). The Pi needs the updated `goto_pose_node` for live limit changes.
+- **Turn** sets rotation speed in rad/s. **A** / **Left** turns counterclockwise (CCW, positive) and **D** / **Right** turns clockwise (CW, negative). Changes apply during held or latched turns. Press **X** to stop. Compare the command with the EKF or wheel encoder (ENC) estimate. For Go-To, Turn sets an upper limit (clamped to `0.35–3.50 rad/s` so the 4WD chassis does not stall). The Pi needs the updated `goto_pose_node` for live limit changes.
 - **Pi tools** contains the remote workspace path and ROS cleanup command. Use **Test SSH** to check the selected host.
 - **Console** and **Scorecard** share a resizable panel below the map. Race mode uses SSH updates and limits the sensor readings available for CSV logging. Enabling live video switches off race mode.
 
@@ -178,5 +181,5 @@ ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true target_
 
 - **ESP32 Firmware:** Flash `esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino` via Arduino IDE or `arduino-cli` on Pi (see [esp32_firmware/README.md](esp32_firmware/README.md)).
 - **Hardware Calibration Checklist (Camera, IMU, ToF, Encoders):** See [hardware/README.md](hardware/README.md).
-- **Documentation & Validation:** [Complete Run Manual](docs/RUN_MANUAL.md) · [Hardware GUI Calibration Guide](docs/HW_GUI_CALIBRATION_GUIDE.md) · [Task 1 Hardware Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) · [Task 2 Hardware Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) · [Arabic Viva Guide (PDF)](docs/MCT443s_AMR_Complete_Guide_Arabic.pdf) · [MATHEMATICAL_MODELING_AND_ARCHITECTURE.md](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md) · [SIMULATION_RESULTS_AND_ANALYSIS.md](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) · [VALIDATION_REPORT.md](docs/urdf/VALIDATION_REPORT.md)
-- **MATLAB/Simulink Bonus:** See [matlab_simulink/README.md](matlab_simulink/README.md).
+- **Documentation & Validation:** [Complete Run Manual](docs/RUN_MANUAL.md) · [Hardware GUI Calibration Guide](docs/HW_GUI_CALIBRATION_GUIDE.md) · [Final Physical Experiment Guide](docs/hardware_validation/FINAL_PHYSICAL_EXPERIMENT_GUIDE.md) · [Task 1 Hardware Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) · [Task 2 Hardware Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) · [Arabic Viva Guide (PDF)](docs/MCT443s_AMR_Complete_Guide_Arabic.pdf) · [MATHEMATICAL_MODELING_AND_ARCHITECTURE.md](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md) · [SIMULATION_RESULTS_AND_ANALYSIS.md](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) · [VALIDATION_REPORT.md](docs/urdf/VALIDATION_REPORT.md) · [Final Requirements Audit](docs/FINAL_REQUIREMENTS_AUDIT.md)
+- **MATLAB/Simulink Bonus (Completed Offline):** See [matlab_simulink/README.md](matlab_simulink/README.md) and [matlab_simulink_bonus/README.md](matlab_simulink/matlab_simulink_bonus/README.md).

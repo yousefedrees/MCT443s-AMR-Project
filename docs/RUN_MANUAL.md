@@ -59,7 +59,7 @@ ros2 run amr_sim sim_gui
 ```
 
 **Built-in One-Click GUI Actions:**
-- **Presets:** `T1 · Safe (0.35 m/s)`, `T1 · Fast (0.95 m/s)`, `T2 · Safe (0.35 m/s)`, `T2 · Fast (0.95 m/s)`, `Viva Demo (T2+RViz)`, `Disturb (+3cm, -5°)`.
+- **Presets:** `T1 · Safe (0.55 m/s)`, `T1 · Fast (0.80 m/s)`, `T2 · Safe (0.55/0.36)`, `T2 · Fast (0.80/0.65)`, `Viva Demo (T2+RViz)` (`2_40cm`), `Disturb (+3cm, -5°)`.
 - **Lifecycle:** `▶ Launch Sim` · `■ Stop` (clean `SIGINT` teardown) · `↻ Clean Restart Run`.
 - **Viva Tools:** `⚡ Inject Disturbance (+3.5 cm, -6°)` mid-run · `🕸 Open rqt_graph` · `👁 Open RViz2` · `🧪 Run colcon test` · `📄 Arabic Viva Guide (PDF)`.
 - **Live Vision Tuner:** Adjust `max_tape_gray` and `adaptive_c` on `/lane_node` while running.
@@ -72,8 +72,12 @@ ros2 run amr_sim sim_gui
 
 | Argument | Default | Allowed Values | Description |
 |---|---:|---|---|
-| `task` | `1` | `1`, `2`, `empty` | `1` = 10 m single lane; `2` = 10 m two-lane + obstacles @ 4 m R & 8 m L; `empty` = flat arena |
-| `mode` | `safe` | `safe`, `fast` | `safe` (`0.35 / 0.25 m/s`) or `fast` (`0.95 / 0.60 m/s`) |
+| `task` | `1` | `1`, `2`, `2_40cm`, `2_shifted`, `empty` | `1` = 10 m single lane; `2` = 10 m two-lane + 22 cm obs @ 4 m R & 8 m L; `2_40cm` = 40 cm HW-equivalent obs; `2_shifted` = 3.2 m R & 7.1 m L; `empty` = flat arena |
+| `mode` | `safe` | `safe`, `fast` | `safe` (`0.55 / 0.36 m/s`) or `fast` (`0.80 / 0.65 m/s`) |
+| `profile` | `sim` | `sim`, `hw` | `sim` loads `amr_sim/config/sim_{safe,fast}_mode.yaml`; `hw` loads `amr_robot/config/{safe,fast}_mode.yaml` |
+| `active_lane` | `1` | `1`, `-1`, `0` | Initial starting lane (`+1` Right, `-1` Left, `0` auto-detect in Task 2) |
+| `target_distance_m` | `10.02` | float `[m]` | Course finish distance |
+| `v_cruise` / `v_switch` | `-1.0` | float `[m/s]` | Optional runtime speed overrides (`<= 0` uses profile YAML) |
 | `enable_ekf` | `true` | `true`, `false` | `true` = `ekf_filter_node` owns `odom -> base_footprint` TF; `false` = Gazebo bridges raw `/tf` |
 | `enable_viz` | `true` | `true`, `false` | Launches `env_viz_node` (`/viz/environment_markers`, `/viz/ekf_path`, `/viz/raw_odom_path`) |
 | `rviz` | `false` | `true`, `false` | Opens RViz2 preloaded with `amr_sim/rviz/sim_demo.rviz` |
@@ -89,26 +93,29 @@ ros2 run amr_sim sim_gui
 ```bash
 ws_amr
 
-# Task 1 — Safe Mode (0.35 m/s, ~28.86 s)
+# Task 1 — Safe Mode (0.55 m/s, ~18.38 s)
 ros2 launch amr_sim sim.launch.py task:=1 mode:=safe
 
-# Task 1 — Fast Mode (0.95 m/s, ~10.92 s)
+# Task 1 — Fast Mode (0.80 m/s, ~12.78 s)
 ros2 launch amr_sim sim.launch.py task:=1 mode:=fast
 
-# Task 2 — Safe Mode (Obstacles @ 4m R & 8m L, ~33.58 s)
+# Task 2 — Safe Mode (22 cm obs @ 4m R & 8m L, ~21.54 s)
 ros2 launch amr_sim sim.launch.py task:=2 mode:=safe
 
-# Task 2 — Fast Mode (0.95 / 0.60 m/s, ~13.14 s, 0 tape touches, <= 6 mm overshoot)
+# Task 2 — Fast Mode (0.80 / 0.65 m/s, ~13.64 s, 0 tape touches, hard_estop=0.18 m)
 ros2 launch amr_sim sim.launch.py task:=2 mode:=fast
 
-# Full Viva Demo (Gazebo + RViz2 with live BEV overlay, 3D lane/obstacle markers, EKF vs raw path)
-ros2 launch amr_sim sim.launch.py task:=2 mode:=fast rviz:=true
+# Task 2 — Hardware-Equivalent 40 cm Full-Lane Obstacles (~13.64 s Fast, ~21.44 s Safe)
+ros2 launch amr_sim sim.launch.py task:=2_40cm mode:=fast rviz:=true
+
+# Task 2 — Sensor-Triggered Proof (Shifted Obstacles @ 3.2m R & 7.1m L, ~13.78 s)
+ros2 launch amr_sim sim.launch.py task:=2_shifted mode:=fast
 
 # Disturbance-Recovery Test (spawn +3 cm left & -5 deg heading)
 ros2 launch amr_sim sim.launch.py task:=1 mode:=safe spawn_y:=0.03 spawn_yaw:=-0.087 rviz:=true
 
-# Headless Fast Run (no Gazebo GUI — fastest execution)
-ros2 launch amr_sim sim.launch.py task:=2 mode:=fast headless:=true
+# Headless Batch Validation (runs full 24-trial Gazebo benchmark suite)
+python3 ~/MCT443s-AMR-Project/scripts/run_gazebo_validation.py
 ```
 
 ---
@@ -210,7 +217,7 @@ cd ~/MCT443s-AMR-Project
 - **Pre-Run Camera Check (Motors OFF):** Starts only `camera_node + lane_node` so you can verify all 3 parallel tapes and auto-lane lock before launching a run; automatically stops cleanly when you click `LAUNCH RUN`.
 - **Pre-Run Speed Overrides & Editable Pi IP Dropdown:** Adjust `Cruise Speed` (`0.80 m/s` Fast / `0.55 m/s` Safe) and `Switch Speed` (`0.65 m/s` Fast / `0.36 m/s` Safe) before any run, and switch between saved Pi hosts (`amr@192.168.8.238`, `amr@172.20.10.3`, etc.) with automatic `ROS_STATIC_PEERS` injection.
 - **Corridor-Anchored 2D Track Canvas & Manual 2D Free-Space ToF Wall Map:** During autonomous runs, plots true track-aligned trajectory, deduplicated red `OBS` markers, and live dashed amber `ToF!` preview without raw EKF yaw drift. When **Manual Bridge** or **ARM Manual Drive** is activated, the 2D panel automatically switches to an isotropic **2D Free-Space Map & ToF Wall Scanner** with a live `(X, Y, θ)` + velocity + ToF HUD overlay, live `25°` ToF scan cone, spatially hashed wall polyline drawing from ToF hits (with conservative ray-clearing), pan/scroll-zoom, and `Auto-Fit` / `Clear Walls` controls.
-- **Safe Gated Manual Test Drive & On-Pi Go-To Pose `(x, y, θ)`:** Launches `Manual Bridge` (`esp32_bridge_node + encoder_filter_node + tof_calib_node + obstacle_node + ekf_filter_node + goto_pose_node`) with `/cmd_vel` created only while armed (`W/A/S/D`, arrow keys, or D-pad; `X` to stop; `Space` for E-STOP; `Zero pose`, `Return to origin`). Adjusting **Turn** (`rad/s`) updates held/latched manual turns (`A` = CCW `+`, `D` = CW `-`) and live Go-To turn limits (`0.35–1.80 rad/s` floor on Go-To to prevent 4WD skid-steer stalling; requires the updated `goto_pose_node` on the Pi). Switching back to **Race setup** automatically disarms manual drive. Go-To Pose executes the 3-phase `ALIGN → DRIVE → SETTLE → FINAL_YAW` loop **directly on the Pi** over localhost DDS with glitch-filtered directional ToF emergency stop (`confirm_samples:=7`, blocks forward motion while allowing reverse & in-place turns).
+- **Safe Gated Manual Test Drive & On-Pi Go-To Pose `(x, y, θ)`:** Launches `Manual Bridge` (`esp32_bridge_node + encoder_filter_node + tof_calib_node + obstacle_node + ekf_filter_node + goto_pose_node`) with `/cmd_vel` created only while armed (`W/A/S/D`, arrow keys, or D-pad; `X` to stop; `Space` for E-STOP; `Zero pose`, `Return to origin`). Adjusting **Turn** (`rad/s`) updates held/latched manual turns (`A` = CCW `+`, `D` = CW `-`) and live Go-To turn limits (`0.35–3.50 rad/s` floor on Go-To to prevent 4WD skid-steer stalling; requires the updated `goto_pose_node` on the Pi). Switching back to **Race setup** automatically disarms manual drive. Go-To Pose executes the 3-phase `ALIGN → DRIVE → SETTLE → FINAL_YAW` loop **directly on the Pi** over localhost DDS with glitch-filtered directional ToF emergency stop (`confirm_samples:=7`, blocks forward motion while allowing reverse & in-place turns).
 - **Resizable Console / Scorecard & Pi Tools:** **Console** and **Scorecard** share a resizable bottom tabbed panel; **Pi tools** toggles the remote workspace path and Pi ROS cleanup button; **Race setup** highlights the active preset and clears the highlight when any parameter is edited.
 - **Wi-Fi Latency Tip (Pi 4):** After a Pi reboot or Wi-Fi network switch, disabling Pi `wlan0` power save eliminates DDS latency blips in GUI/teleop mode:
   ```bash

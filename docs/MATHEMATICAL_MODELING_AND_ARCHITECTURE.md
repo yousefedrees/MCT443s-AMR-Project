@@ -178,19 +178,27 @@ $$\omega_{\text{des}} = \chi_{\text{ff}}\, v_{\text{ekf}}\,\kappa_{\text{ref}}(s
 
 For $u \ge 0.55$ (fast mode), when camera target-lane confidence $\ge 0.45$ and EKF-vs-camera agreement $\le 0.12\text{ m}$, $(d_{\text{est}}, \psi_{\text{est}})$ blends linearly from EKF to camera measurements so the handover into `LANE_SETTLE` is smooth with $< 6\text{ mm}$ overshoot.
 
-### 5.3 Tuned Mode Parameters Comparison (Synced to 4× GA25-370 12V 250 RPM)
+## 5.3 Tuned Mode Parameters Comparison (Hardware vs. Finalized Gazebo Profiles)
 
-| Parameter | Safe Mode (`safe_mode.yaml`) | Optimized Fast Mode (`fast_mode.yaml`) |
-|---|---:|---:|
-| Cruise speed `v_cruise` | `0.35 m/s` | `0.95 m/s` (~216 RPM loaded) |
-| Switch speed `v_switch` | `0.25 m/s` | `0.60 m/s` |
-| Max linear accel / decel | `1.0 / 1.5 m/s²` | `1.80 / 2.00 m/s²` |
-| Max angular accel / vel | `2.5 rad/s²` / `1.2 rad/s` | `3.50 rad/s²` / `3.00 rad/s` |
-| Lane-follow gains `(k_psi, k_e, k_w, k_d_yaw)` | `(1.6, 2.0, 1.0, 0.15)` | `(2.3, 2.6, 1.3, 0.22)` |
-| Switch profile `(L_sw, q, hold_s, ff_scale)` | `(1.40 m, 1.45, 0.06 s, 1.15)` | `(1.36 m, 1.36, 0.05 s, 1.22)` |
-| Switch gains `(k_psi, k_e, k_w, k_d_yaw)` | `(3.0, 3.0, 2.2, 0.12)` | `(5.6, 2.1, 1.5, 0.20)` |
-| Camera blend start `switch_blend_start_u` | `0.70` | `0.55` |
-| Settle gate `(dist, min_time)` | `(0.40 m, 0.50 s)` | `(0.22 m, 0.20 s)` |
+Hardware and Gazebo Harmonic maintain separate parameter files because the physical ESP32 compensates 4WD skid-steer scrub internally (`EFFECTIVE_TRACK_WIDTH_M = 0.4289 m` + 50 Hz gyro-lead loop on Hiwonder `0x33`) with a `25°` VL53L0X (`1.08 / 1.28 m` Task 2 trigger), whereas Gazebo `DiffDrive` uses nominal `b = 0.2570 m` with low actuator lag and a `16°` ToF cone (`1.00 / 1.10 m` Task 2 trigger below the `1.19 m` floor ray):
+
+| Parameter | HW Safe (`amr_robot/config/safe_mode.yaml`) | HW Fast (`amr_robot/config/fast_mode.yaml`) | Sim Safe (`amr_sim/config/sim_safe_mode.yaml`) | Sim Fast (`amr_sim/config/sim_fast_mode.yaml`) |
+|---|---:|---:|---:|---:|
+| Cruise speed `v_cruise` | `0.55 m/s` | `0.80 m/s` *(0.74 validated)* | `0.55 m/s` | `0.80 m/s` |
+| Switch speed `v_switch` | `0.36 m/s` | `0.65 m/s` *(0.58 validated)* | `0.36 m/s` | `0.65 m/s` |
+| Max linear accel / decel | `1.20 / 1.50 m/s²` | `2.60 / 2.00 m/s²` | `1.20 / 1.50 m/s²` | `1.80 / 2.00 m/s²` |
+| Max angular accel / vel | `2.80 rad/s²` / `1.60 rad/s` | `6.50 rad/s²` / `2.20 rad/s` | `2.80 rad/s²` / `1.60 rad/s` | `3.50 rad/s²` / `3.00 rad/s` |
+| Lane-follow `(k_psi, k_e, k_w, k_soft, k_d_yaw)` | `(1.9, 1.2, 1.0, 0.15, 0.42)` | `(2.5, 2.4, 1.0, 0.15, 0.38)` | `(1.9, 1.6, 1.0, 0.20, 0.18)` | `(2.3, 2.6, 1.3, 0.20, 0.22)` |
+| Switch `(L_sw, q, hold_s, ff_scale, lead_s)` | `(1.55 m, 1.40, 0.06 s, 0.95, 0.09 s)` | `(1.18 m, 1.35, 0.02 s, 1.02, 0.05 s)` | `(1.38 m, 1.45, 0.05 s, 1.18, 0.02 s)` | `(1.24 m, 1.44, 0.04 s, 1.22, 0.03 s)` |
+| Switch gains `(k_psi, k_e, k_w, k_d_yaw)` | `(1.9, 1.2, 0.9, 0.55)` | `(2.2, 1.5, 1.0, 0.42)` | `(3.4, 2.4, 1.6, 0.14)` | `(5.2, 2.4, 1.6, 0.20)` |
+| Camera blend start `switch_blend_start_u` | `0.70` | `0.50` | `0.60` | `0.55` |
+| Task 2 `hard_estop_dist_m` / `target_blocked` | `0.25 m` / `0.42 m` | `0.00 m` / `0.35 m` | `0.25 m` / `0.42 m` | **`0.18 m`** / `0.45 m` |
+| Settle gate `(dist, min_time, epsi_tol)` | `(0.40 m, 0.50 s, 0.05 rad)` | `(0.18 m, 0.18 s, 0.07 rad)` | `(0.35 m, 0.40 s, 0.06 rad)` | `(0.22 m, 0.20 s, 0.07 rad)` |
+
+*(Historical Gazebo benchmarks archived in `benchmark_summary_historical_095_035.csv` used earlier `0.35/0.25` and `0.95/0.60 m/s` profiles before synchronizing simulation speeds to the physical hardware envelope.)*
+
+### 5.4 Wheel Radius & Zero Double-Calibration Architecture (ESP32 vs. ROS 2)
+On physical hardware, `esp32_firmware/amr_esp32_firmware/config.h` retains `WHEEL_RADIUS_M = 0.04157 m` paired strictly with `HIWONDER_CMD_PER_RPM = 0.228` for internal motor speed feedforward/trim, while transmitting **raw polarity-normalized encoder ticks** in `TEL`. On the Raspberry Pi 4, `esp32_bridge_node` integrates `/wheel/odom_unfiltered` directly from raw ticks using `encoder_calib.yaml` (`r_L = 0.042322 m`, `r_R = 0.042342 m`, `b_eff = 0.4289 m`, validated to `-1 cm` over `8.0 m`), and `encoder_filter_node` leaves `linear_scale = 1.0` and `angular_scale = 1.0` — ensuring **zero double calibration**.
 
 ### 5.4 Supervisory Finite State Machine (9 States)
 

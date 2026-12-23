@@ -9,10 +9,15 @@
 - **[Task 1 Hardware Commissioning & Validation Report](hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md)** — Confirmed 4WD channel remapping (`M1=RL, M2=RR, M3=FL, M4=FR`), full 4-sensor calibration, EKF validation, and physical Task 1 track trials (`0.22–0.75 m/s`, `0` tape touches).
 - **[Task 2 Hardware Optimization & Validation Report](hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md)** — ESP32 50 Hz MPU6050 gyro-lead inner yaw loop, S-curve + early EKF→camera handover, 3-tape auto-lane detection, smooth straight-line finish braking, and validated physical runs (`13.58–13.75 s` over `8.0 m` and `16.11–16.55 s` over the full `10.02 m` track with 2× `40 cm` obstacles, `0` hits, `0.84–0.98 cm` RMSE).
 - **[CAD & URDF Validation Report](urdf/VALIDATION_REPORT.md)** — SolidWorks `Assem2.SLDASM` dimensions, mass/inertia validation (`3.553 kg`), TF tree, and orthographic/isometric views.
-- **Automated Regression Suite:** `colcon test` (`30/30` passing `pytest` tests across `amr_robot` & `amr_sim`).
+- **[Final Physical Experiment Guide & Observation Kit](hardware_validation/FINAL_PHYSICAL_EXPERIMENT_GUIDE.md)** — Repeatable 3-run 10.0 m competition protocol, pre-run hardware checklist, localhost 50 Hz CSV recorder (`scripts/record_physical_run.py`), automated metric/plot extractor (`scripts/analyze_physical_runs.py`), and recording template (**Pending Final Physical Validation**).
+- **[Final Requirements Audit](FINAL_REQUIREMENTS_AUDIT.md)** — Complete compliance matrix against the official MCT443s project description, 4WD instructor confirmation flag, and remaining submission deliverables.
+- **[MATLAB/Simulink Bonus (Sec. 5.7 — Completed Offline)](../matlab_simulink/README.md)** — Full Simulink Task 1 & Task 2 models, 66 offline runs, Bode/GM/PM/DM stability analysis, and proposed parameter handoff (`matlab_simulink_bonus/`).
+- **Automated Regression Suite:** `colcon test` / `pytest` (**`43/43`** passing tests across `amr_robot` & `amr_sim`).
 - **Hardware Preparation & 4-Sensor Calibration Guide:** See [hardware/README.md](../hardware/README.md).
 
-## Remaining Final Submission Deliverables (Sections 5.7, 9.3, 9.4)
+## Remaining Final Submission Deliverables (Sections 9.1–9.4)
+- **Final 10.0 m Physical Validation Runs:** Execute 3-run sets per task using [FINAL_PHYSICAL_EXPERIMENT_GUIDE.md](hardware_validation/FINAL_PHYSICAL_EXPERIMENT_GUIDE.md).
+- **Final Technical Report (Sec. 9.1):** Compile formatted PDF/Word report from the validated docs and figures.
 - **Project Video (Sec. 9.3):** 5–10 min 1080p video showing the robot, Gazebo + RViz2 simulation (`rviz:=true`), ROS 2 architecture (`rqt_graph`), execution of Tasks 1 & 2, and observations *(do not commit raw `.mp4`/`.mov` files to Git)*.
-- **Team Responsibility Sheet (Sec. 9.4):** Final signed contribution sheet for all team members.
-- **MATLAB/Simulink (Sec. 5.7 — Optional Bonus):** Placeholder in [matlab_simulink/README.md](../matlab_simulink/README.md).
+- **Team Responsibility Sheet (Sec. 9.4):** Final signed contribution sheet for all 8 team members.
+- **Repository Visibility (Sec. 9.2):** Keep Private until the Week 15 submission deadline, then switch to Public.
