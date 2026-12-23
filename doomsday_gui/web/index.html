@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en" class="doomsday">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MCT443s AMR · Avengers: Doomsday 3D Command</title>
+  <link rel="stylesheet" href="style.css">
+  <script>window.__DOOMSDAY_KEY__ = "__SESSION_KEY__";</script>
+</head>
+<body class="doomsday">
+  <!-- ================= LEFT COMMAND RAIL ================= -->
+  <aside class="rail">
+    <header class="brand">
+      <div class="brand-top">
+        <div class="doom-emblem" aria-hidden="true">D</div>
+        <div>
+          <h1>DOOMSDAY AMR</h1>
+          <p class="subtitle">MCT443s · 4WD Digital Twin</p>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div id="themes" role="group" aria-label="Theme">
+          <button type="button" data-theme="doomsday" aria-pressed="true">Doomsday</button>
+          <button type="button" data-theme="lab" aria-pressed="false">Lab</button>
+        </div>
+        <button id="btn-sfx" type="button" class="chip-btn" aria-pressed="true" title="Toggle Doctor Doom laser sound effects">🔊 SFX</button>
+      </div>
+    </header>
+
+    <!-- Pi Connection Card -->
+    <section class="card conn-card">
+      <div class="conn-head">
+        <span id="conn-dot" class="dot offline"></span>
+        <b id="conn-label">Offline</b>
+      </div>
+      <div class="conn-fields" id="conn-fields">
+        <label><span>Pi Host</span><input id="inp-host" type="text" value="amr@192.168.12.23" spellcheck="false"></label>
+        <label><span>Workspace</span><input id="inp-ws" type="text" value="~/MCT443s-AMR-Project/ros2_ws" spellcheck="false"></label>
+      </div>
+      <div class="btn-row">
+        <button id="btn-connect" type="button" class="btn primary">Connect Pi</button>
+        <button id="btn-test-ssh" type="button" class="btn ghost">Test SSH</button>
+        <button id="btn-cleanup" type="button" class="btn ghost" title="Stop any lingering ROS 2 nodes on Raspberry Pi">Cleanup</button>
+      </div>
+    </section>
+
+    <!-- Rail Mode Tabs -->
+    <nav class="rail-tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="race">Mission Run</button>
+      <button type="button" class="tab-btn" data-tab="manual">Manual Drive</button>
+    </nav>
+
+    <!-- TAB 1: RACE MISSION -->
+    <section id="panel-race" class="tab-panel active">
+      <div class="preset-row">
+        <button type="button" class="preset-btn" data-preset="t1_safe">T1 Safe</button>
+        <button type="button" class="preset-btn" data-preset="t1_fast">T1 Fast</button>
+        <button type="button" class="preset-btn" data-preset="t2_safe">T2 Safe</button>
+        <button type="button" class="preset-btn active" data-preset="t2_fast">T2 Fast</button>
+      </div>
+
+      <div class="task-grid">
+        <label class="task-card">
+          <input type="radio" name="task" value="1">
+          <span class="t-name">Task 1 · Single Lane</span>
+          <span class="t-desc">10 m lane tracking</span>
+        </label>
+        <label class="task-card">
+          <input type="radio" name="task" value="2" checked>
+          <span class="t-name">Task 2 · Dual Lane</span>
+          <span class="t-desc">4 m &amp; 8 m Avengers</span>
+        </label>
+      </div>
+
+      <div class="param-grid">
+        <label><span>Mode</span>
+          <select id="sel-mode">
+            <option value="fast" selected>Fast (0.80/0.65)</option>
+            <option value="safe">Safe (0.55/0.36)</option>
+          </select>
+        </label>
+        <label><span>Start Lane</span>
+          <select id="sel-lane">
+            <option value="0" selected>Auto Detect (0)</option>
+            <option value="1">Right (+1)</option>
+            <option value="-1">Left (-1)</option>
+          </select>
+        </label>
+        <label><span>v_cruise (m/s)</span><input id="inp-vcruise" type="number" step="0.05" min="0.20" max="1.10" value="0.80"></label>
+        <label><span>v_switch (m/s)</span><input id="inp-vswitch" type="number" step="0.05" min="0.20" max="0.90" value="0.65"></label>
+        <label><span>Target (m)</span><input id="inp-dist" type="number" step="0.02" min="2.0" max="15.0" value="10.02"></label>
+        <label><span>ToF Det / Clr</span>
+          <div class="dual-in">
+            <input id="inp-det" type="number" step="0.05" min="0.30" max="1.40" value="0.90" title="Detect distance (m)">
+            <input id="inp-clr" type="number" step="0.05" min="0.40" max="1.50" value="1.00" title="Clear distance (m)">
+          </div>
+        </label>
+      </div>
+
+      <!-- Avengers: Doomsday Character Roster -->
+      <div class="card roster-card">
+        <div class="card-title">
+          <span>Avengers Obstacles</span>
+          <button id="btn-shuffle" type="button" class="mini-btn" title="Rotate Avengers characters">🎲 Rotate</button>
+        </div>
+        <div class="roster-grid">
+          <label><span>4 m Hero</span><select id="sel-hero1"></select></label>
+          <label><span>8 m Hero</span><select id="sel-hero2"></select></label>
+        </div>
+        <div class="btn-row">
+          <button id="btn-test-laser" type="button" class="btn arcane-sm">⚡ Fire Laser</button>
+          <button id="btn-test-throne" type="button" class="btn arcane-sm">👑 Throne Cutscene</button>
+        </div>
+      </div>
+
+      <div class="check-row">
+        <label><input id="chk-csv" type="checkbox" checked> Record CSV</label>
+        <label><input id="chk-video" type="checkbox"> Live BEV Cam</label>
+      </div>
+
+      <div class="action-stack">
+        <button id="btn-camera" type="button" class="btn secondary">📷 Pre-Run Camera Check (Motors OFF)</button>
+        <button id="btn-launch" type="button" class="btn launch">▶ LAUNCH MISSION</button>
+        <button id="btn-stop" type="button" class="btn stop-run" hidden>■ STOP ACTIVE RUN</button>
+      </div>
+    </section>
+
+    <!-- TAB 2: MANUAL DRIVE & GO-TO POSE -->
+    <section id="panel-manual" class="tab-panel">
+      <div class="btn-row">
+        <button id="btn-bridge" type="button" class="btn primary">Start Manual Bridge</button>
+        <button id="btn-zero" type="button" class="btn ghost">Zero Pose</button>
+      </div>
+
+      <label class="arm-box">
+        <input id="chk-arm" type="checkbox">
+        <span><b>ARM MANUAL DRIVE</b> (W/A/S/D or Arrows)</span>
+      </label>
+
+      <div class="sliders">
+        <label>
+          <div class="sl-head"><span>Speed</span><b id="lbl-speed">0.35 m/s</b></div>
+          <input id="rng-speed" type="range" min="0.08" max="0.74" step="0.02" value="0.35">
+        </label>
+        <label>
+          <div class="sl-head"><span>Turn Rate</span><b id="lbl-turn">2.00 rad/s</b></div>
+          <input id="rng-turn" type="range" min="0.15" max="3.50" step="0.05" value="2.00">
+        </label>
+        <label class="inline-chk"><input id="chk-latch" type="checkbox"> Latch drive buttons</label>
+      </div>
+
+      <div class="dpad" id="dpad">
+        <div></div>
+        <button type="button" data-dir="fwd" title="Forward (W / Up)">▲</button>
+        <div></div>
+        <button type="button" data-dir="left" title="Turn Left (A / Left)">◄</button>
+        <button type="button" data-dir="stop" class="d-stop" title="Stop">■</button>
+        <button type="button" data-dir="right" title="Turn Right (D / Right)">►</button>
+        <div></div>
+        <button type="button" data-dir="back" title="Reverse (S / Down)">▼</button>
+        <div></div>
+      </div>
+
+      <div class="card goto-card">
+        <div class="card-title"><span>On-Pi Go-To Pose (x, y, θ)</span><span id="goto-status" class="pill">Idle</span></div>
+        <div class="goto-grid">
+          <label><span>X (m)</span><input id="gt-x" type="number" step="0.10" value="1.00"></label>
+          <label><span>Y (m)</span><input id="gt-y" type="number" step="0.10" value="0.00"></label>
+          <label><span>θ (°)</span><input id="gt-th" type="number" step="15" value="0"></label>
+        </div>
+        <div class="check-row">
+          <label><input id="gt-match" type="checkbox" checked> Match θ</label>
+          <label><input id="gt-rel" type="checkbox"> Relative</label>
+          <label>ToF <input id="gt-tof" type="number" step="0.05" min="0.15" max="1.2" value="0.35" class="tiny-num">m</label>
+        </div>
+        <div class="btn-row">
+          <button id="btn-goto" type="button" class="btn primary">Go To Pose</button>
+          <button id="btn-goto-origin" type="button" class="btn ghost">Origin</button>
+          <button id="btn-goto-cancel" type="button" class="btn ghost">Cancel</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PERSISTENT GLOBAL E-STOP -->
+    <footer class="estop-dock">
+      <button id="btn-estop" type="button" class="btn estop">🛑 E-STOP [SPACE]</button>
+      <button id="btn-release-estop" type="button" class="btn release" hidden>Release E-STOP</button>
+    </footer>
+  </aside>
+
+  <!-- ================= RIGHT 3D STAGE & DOCK ================= -->
+  <main class="stage-col">
+    <section id="stage">
+      <canvas id="view"></canvas>
+
+      <!-- Live FSM Banner -->
+      <div id="says">
+        <div id="now">READY · LATVERIAN CITADEL</div>
+        <div id="why">Select a preset or connect to Raspberry Pi. Space triggers E-STOP.</div>
+      </div>
+
+      <!-- Cinematic Doctor Doom Laser Elimination Callout -->
+      <div id="kill-banner" hidden>
+        <div class="kb-tag">⚡ DOOM ARCANE DISCHARGE ⚡</div>
+        <div id="kb-hero">THOR ELIMINATED</div>
+        <div id="kb-quip">THUNDER SILENCED BY DOOM!</div>
+      </div>
+
+      <!-- Live Telemetry Numbers -->
+      <dl id="numbers">
+        <div><dt>Timer</dt><dd id="m-time">0.00 s</dd></div>
+        <div><dt>Distance</dt><dd id="m-dist">0.00 / 10.02 m</dd></div>
+        <div><dt>Velocity</dt><dd id="m-vel">0.00 m/s · +0.00</dd></div>
+        <div><dt>Active Lane</dt><dd id="m-lane">AUTO</dd></div>
+        <div><dt>e_y / RMSE</dt><dd id="m-ey">+0.0 / 0.0 cm</dd></div>
+        <div><dt>ToF Sensor</dt><dd id="m-tof">—</dd></div>
+        <div><dt>Eliminations</dt><dd id="m-kills">0</dd></div>
+      </dl>
+
+      <!-- Live BEV Camera PiP -->
+      <div id="bev-pip" hidden>
+        <div class="pip-bar">
+          <span>LIVE BEV CAMERA</span>
+          <button id="btn-close-pip" type="button" title="Hide camera preview">✕</button>
+        </div>
+        <img id="bev-img" alt="Live BEV lane camera feed">
+      </div>
+
+      <!-- 3D Camera Presets -->
+      <div id="views" role="group" aria-label="Camera angle">
+        <button type="button" data-view="behind" aria-pressed="true">Behind</button>
+        <button type="button" data-view="side" aria-pressed="false">Side</button>
+        <button type="button" data-view="above" aria-pressed="false">Above</button>
+        <button type="button" data-view="all" aria-pressed="false">Whole Track</button>
+      </div>
+    </section>
+
+    <!-- Live Distance Progress Ruler -->
+    <canvas id="ruler"></canvas>
+
+    <!-- Resizable Bottom Dock: Terminal + Scorecard -->
+    <section id="dock">
+      <div class="dock-bar" id="dock-resize">
+        <div class="dock-tabs">
+          <button type="button" class="dock-tab active" data-dock="term">Terminal Log</button>
+          <button type="button" class="dock-tab" data-dock="score">Scorecard (<span id="score-count">0</span>)</button>
+        </div>
+        <div class="dock-tools" id="term-tools">
+          <label><input id="chk-key-only" type="checkbox"> Key events only</label>
+          <button id="btn-save-log" type="button" class="mini-btn">Save Log</button>
+          <button id="btn-clear-log" type="button" class="mini-btn">Clear</button>
+        </div>
+        <div class="dock-tools" id="score-tools" hidden>
+          <button id="btn-clear-score" type="button" class="mini-btn">Clear Scorecard</button>
+        </div>
+      </div>
+
+      <div id="dock-term" class="dock-body active">
+        <div id="lines"></div>
+      </div>
+
+      <div id="dock-score" class="dock-body">
+        <table id="score-table">
+          <thead>
+            <tr>
+              <th>#</th><th>Time</th><th>Task</th><th>Mode</th><th>Outcome</th>
+              <th>Duration</th><th>Dist</th><th>e_y RMSE</th><th>Max |e_y|</th><th>Switches</th><th>Min ToF</th>
+            </tr>
+          </thead>
+          <tbody id="score-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
