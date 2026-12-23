@@ -5,7 +5,7 @@ Streamlined, zero-calibration race operator dashboard designed to run on a lapto
 Wi-Fi / hotspot controlling a headless Raspberry Pi 4 without introducing DDS backpressure.
 
 Key Safety & Performance Guarantees:
-  - Zero /cmd_vel publisher (impossible to trigger competing-/cmd_vel EMERGENCY_STOP)
+  - Manual /cmd_vel publisher exists only while armed and is removed before a race
   - 100% BEST_EFFORT (depth=1) telemetry subscriptions -> zero FastDDS ACK blocking on Pi 4
   - Subscribes ONLY to lightweight summary topics (no 50 Hz raw IMU/encoder/joint_states spam)
   - Live BEV video (/perception/debug_image/compressed) is OFF by default and auto-pauses
@@ -37,22 +37,23 @@ import sys
 import threading
 import time
 from typing import Optional
+from uuid import uuid4
 
 import cv2
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 import numpy as np
-from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QBrush, QColor, QFont, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PyQt5.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QBrush, QColor, QFont, QImage, QPalette, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
-    QFormLayout,
     QFrame,
     QGridLayout,
-    QGroupBox,
+    QSizePolicy,
+    QTabWidget,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -62,7 +63,6 @@ from PyQt5.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QShortcut,
     QSplitter,
     QStackedWidget,
     QTableWidget,
@@ -79,6 +79,13 @@ from sensor_msgs.msg import CompressedImage, Range
 from std_msgs.msg import Bool, Int8, String
 
 from amr_interfaces.msg import LaneState, ObstacleState
+from amr_robot.goto_pose_node import (
+    MAX_TURN_RADPS,
+    MIN_GOTO_TURN_RADPS,
+    MIN_TURN_RADPS,
+    clamp_goto_turn_rate,
+    clamp_turn_rate,
+)
 
 
 _REMOTE_KILL_PATTERN = (
@@ -446,6 +453,8 @@ class RunMonitorNode(Node):
         self._goto_match_theta: bool = True
         self._goto_vmax: float = 0.30
         self._goto_wmax: float = 0.80
+        self._remote_goal_id: Optional[str] = None
+        self._remote_turn_limit: Optional[float] = None
         self._goto_start_wall: float = 0.0
         self._goto_status: str = 'Idle'
         self._goto_plot_goal: Optional[tuple[float, float, float]] = None
@@ -710,6 +719,25 @@ class RunMonitorNode(Node):
         if cancel_remote:
             self._send_goto_cmd({'cmd': 'cancel', 'reason': 'Manual override'})
 
+    def update_turn_rate(self, rate: float) -> None:
+        """Adjust an active turn without starting motion or cancelling a pose goal."""
+        manual_rate = clamp_turn_rate(rate)
+        goto_rate = clamp_goto_turn_rate(rate)
+        with self.lock:
+            if self._estop_latched or self._teleop_pub is None:
+                return
+            if self._goto_remote_active:
+                goal_id = self._remote_goal_id
+            elif self._goto_active:
+                self._goto_wmax = goto_rate
+                return
+            else:
+                if self._teleop_w != 0.0:
+                    self._teleop_w = math.copysign(manual_rate, self._teleop_w)
+                return
+        if goal_id:
+            self._send_goto_cmd({'cmd': 'set_turn_limit', 'goal_id': goal_id, 'w_max': goto_rate})
+
     def set_tof_guard(self, enabled: bool, dist_m: float = 0.35) -> None:
         with self.lock:
             self._tof_guard_enabled = bool(enabled)
@@ -800,9 +828,12 @@ class RunMonitorNode(Node):
                 gyaw = _wrap_angle(self._origin_yaw + theta_rad)
                 pgx, pgy, pgyaw = float(x_m), float(y_m), _wrap_angle(theta_rad)
 
+            # A previous latched turn must not resume when the goal ends.
+            self._teleop_v = self._teleop_w = 0.0
+            self._goto_wmax = clamp_goto_turn_rate(w_max)
             if self._has_remote_goto_node_locked():
-                self._teleop_v = 0.0
-                self._teleop_w = 0.0
+                self._remote_goal_id = uuid4().hex
+                self._remote_turn_limit = None
                 self._goto_active = True
                 self._goto_remote_active = True
                 self._goto_remote_sent_wall = time.monotonic()
@@ -812,13 +843,14 @@ class RunMonitorNode(Node):
                 self._goto_status = 'On-Pi Go-To starting...'
                 remote_payload = {
                     'cmd': 'go',
+                    'goal_id': self._remote_goal_id,
                     'x': float(x_m),
                     'y': float(y_m),
                     'theta_deg': float(theta_deg),
                     'match_theta': bool(match_theta),
                     'relative': bool(relative),
                     'v_max': max(0.12, min(0.74, float(v_max))),
-                    'w_max': max(0.35, min(1.80, float(w_max))),
+                    'w_max': self._goto_wmax,
                     'tof_guard': bool(self._tof_guard_enabled),
                     'tof_dist_m': float(self._tof_guard_dist_m),
                 }
@@ -829,7 +861,6 @@ class RunMonitorNode(Node):
                 self._goto_goal_yaw = gyaw
                 self._goto_match_theta = bool(match_theta)
                 self._goto_vmax = max(0.12, min(0.74, float(v_max)))
-                self._goto_wmax = max(0.35, min(1.80, float(w_max)))
                 self._goto_start_wall = time.monotonic()
                 self._goto_plot_goal = (pgx, pgy, pgyaw)
                 self._goto_remote_active = False
@@ -1176,7 +1207,9 @@ class RunMonitorNode(Node):
             if self._goto_remote_active or active:
                 self._goto_active = active
                 self._goto_remote_active = active
+                self._remote_turn_limit = data.get('w_max')
                 if not active:
+                    self._remote_goal_id = None
                     self._goto_remote_seen_active = False
                 self._goto_phase = str(data.get('phase', 'IDLE'))
                 st = str(data.get('status', 'Idle'))
@@ -1314,8 +1347,12 @@ class RunMonitorNode(Node):
             obs_active = (now - self._last_obs_wall) < 0.6 and self._last_obs_wall > 0.0
             tof_med = sorted(self._tof_recent)[len(self._tof_recent) // 2] if self._tof_recent else self.tof_m
             return {
+                'estop_latched': self._estop_latched,
                 'connected': (now - self.last_rx_wall) < 1.5 and self.last_rx_wall > 0.0,
                 'ekf_active': ekf_active,
+                'odom_fresh': self._last_odom_wall > 0.0 and now - self._last_odom_wall < 0.6,
+                'teleop_w': self._teleop_w,
+                'goto_wmax': self._remote_turn_limit if self._goto_remote_active else self._goto_wmax,
                 'obs_active': obs_active,
                 'tof_med_m': tof_med,
                 'man_x': mx,
@@ -1368,7 +1405,7 @@ class TrackCanvas(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(210)
+        self.setMinimumHeight(166)
         self.track_length_m: float = 10.02
         self.two_lanes: bool = True
         self.start_lane: int = 1
@@ -1393,7 +1430,7 @@ class TrackCanvas(QWidget):
         live_obs: Optional[tuple[float, float]] = None,
         goto_goal: Optional[tuple[float, float, float]] = None,
     ) -> None:
-        self.track_length_m = max(2.0, track_length_m)
+        self.track_length_m = max(1.0, track_length_m)
         self.two_lanes = two_lanes
         self.start_lane = start_lane if start_lane in (-1, 1) else 1
         self.ekf_x = x
@@ -1427,43 +1464,46 @@ class TrackCanvas(QWidget):
             sy = pad_t + ((y_half - wy_track) / (2.0 * y_half)) * plot_h
             return QPointF(sx, sy)
 
-        # Meter grid lines
-        p.setPen(QPen(QColor('#1e293b'), 1, Qt.DotLine))
-        p.setFont(QFont('Monospace', 8))
-        for xm in range(0, int(math.ceil(self.track_length_m)) + 1):
-            p1 = to_px(float(xm), y_half)
-            p2 = to_px(float(xm), -y_half)
-            p.drawLine(p1, p2)
-            p.setPen(QColor('#64748b'))
-            p.drawText(int(p1.x()) - 10, h - 8, f'{xm}m')
-            p.setPen(QPen(QColor('#1e293b'), 1, Qt.DotLine))
-
-        # Track surface band
+        # Shade the track before the grid so distance markers cross both lanes.
         band_y = 0.40 if self.two_lanes else 0.20
         tl = to_px(0.0, band_y)
         br = to_px(self.track_length_m, -band_y)
-        p.fillRect(int(tl.x()), int(tl.y()), int(br.x() - tl.x()), int(br.y() - tl.y()), QColor('#111c33'))
+        p.fillRect(QRectF(tl, br), QColor('#122239'))
+        p.setFont(QFont('DejaVu Sans Mono', 8))
+        meter_width = plot_w / (x_max - x_min)
+        tick_step = max(1, math.ceil(36 / meter_width))
+        for xm in range(0, int(self.track_length_m) + 1, tick_step):
+            x = to_px(xm, 0).x()
+            p.setPen(QPen(QColor('#2b3d53'), 1, Qt.DotLine))
+            p.drawLine(QPointF(x, pad_t), QPointF(x, h - pad_b))
+            p.setPen(QColor('#91a6bf'))
+            p.drawText(QRectF(x - 18, h - 23, 36, 18), Qt.AlignCenter, f'{xm} m')
 
-        # Black lane boundary tapes (drawn as crisp bright slate/white lines on dark bg)
-        tape_ys = (-0.40, 0.0, +0.40) if self.two_lanes else (-0.20, +0.20)
-        for ty in tape_ys:
-            is_center = self.two_lanes and abs(ty) < 1e-3
-            pen = QPen(QColor('#94a3b8') if is_center else QColor('#e2e8f0'), 2, Qt.DashLine if is_center else Qt.SolidLine)
-            p.setPen(pen)
-            p.drawLine(to_px(0.0, ty), to_px(self.track_length_m, ty))
-
-        # Lane labels
-        p.setPen(QColor('#64748b'))
+        p.setPen(QPen(QColor('#869eb9'), 2))
+        for y in (-band_y, band_y):
+            p.drawLine(to_px(0, y), to_px(self.track_length_m, y))
         if self.two_lanes:
-            p.drawText(6, int(to_px(0.0, +0.20).y()) + 4, 'L (-1)')
-            p.drawText(6, int(to_px(0.0, -0.20).y()) + 4, 'R (+1)')
-        else:
-            p.drawText(6, int(to_px(0.0, 0.0).y()) + 4, 'LANE')
+            p.setPen(QPen(QColor('#526983'), 2, Qt.DashLine))
+            p.drawLine(to_px(0, 0), to_px(self.track_length_m, 0))
 
-        # Finish line
-        p.setPen(QPen(QColor('#22c55e'), 2, Qt.SolidLine))
-        p.drawLine(to_px(self.track_length_m, band_y + 0.08), to_px(self.track_length_m, -band_y - 0.08))
-        p.drawText(int(to_px(self.track_length_m, 0.0).x()) - 28, pad_t - 6, f'FINISH {self.track_length_m:.1f}m')
+        lanes = [(0.20, 'L −1'), (-0.20, 'R +1')] if self.two_lanes else [(0.0, 'LANE')]
+        for lane_y, name in lanes:
+            y = to_px(0, lane_y).y()
+            p.setPen(QColor('#a4b9d0'))
+            p.drawText(QRectF(3, y - 10, pad_l, 20), Qt.AlignCenter, name)
+            p.setPen(QPen(QColor('#304965'), 2))
+            for x in range(int(tl.x()) + 64, int(br.x()) - 22, 92):
+                p.drawPolyline(QPolygonF([QPointF(x, y-4), QPointF(x+4, y), QPointF(x, y+4)]))
+
+        p.setPen(QColor('#93abc5'))
+        p.drawText(QRectF(tl.x() - 18, 5, 44, 18), Qt.AlignCenter, 'START')
+        p.setPen(QColor('#63e4b8'))
+        p.drawText(QRectF(br.x() - 120, 5, 138, 18), Qt.AlignRight | Qt.AlignVCenter,
+                   f'FINISH  {self.track_length_m:.2f} m')
+        p.setPen(QPen(QColor('#51dfaf'), 2))
+        p.drawLine(to_px(self.track_length_m, band_y + 0.06), to_px(self.track_length_m, -band_y - 0.06))
+        for i in range(int((br.y() - tl.y()) / 5)):
+            p.fillRect(QRectF(br.x() + 4 + 5 * (i % 2), tl.y() + 5 * i, 5, 5), QColor('#8cbbc0'))
 
         # Detected obstacle markers (track-frame coordinates, real 0.28 m x 0.30 m box + label)
         p.setFont(QFont('Monospace', 7, QFont.Bold))
@@ -1508,7 +1548,7 @@ class TrackCanvas(QWidget):
             for i in range(1, len(self.trail)):
                 x0, y0, _ = self.trail[i - 1]
                 x1, y1, st = self.trail[i]
-                col = QColor('#f97316') if 'SWITCH' in st else (
+                col = QColor('#f99847') if 'SWITCH' in st else (
                     QColor('#38bdf8') if st == 'LANE_SETTLE' else (
                         QColor('#ef4444') if 'STOP' in st else QColor('#10b981')
                     )
@@ -1531,6 +1571,14 @@ class TrackCanvas(QWidget):
         p.setBrush(QBrush(QColor(56, 189, 248, 160)))
         p.drawPolygon(poly)
 
+        # Mark the wheels in the same track frame as the body.
+        p.setPen(QPen(QColor('#82ddf8'), 2.5))
+        for side in (-1, 1):
+            for axle in (-0.115, 0.115):
+                points = [to_px(rx + c * dx - s * side * hw, ry + s * dx + c * side * hw)
+                          for dx in (axle - 0.04, axle + 0.04)]
+                p.drawLine(*points)
+
         # Heading nose dot
         nose = to_px(rx + c * 0.22, ry + s * 0.22)
         p.setBrush(QBrush(QColor('#facc15')))
@@ -1548,7 +1596,7 @@ class ManualMapCanvas(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(210)
+        self.setMinimumHeight(166)
         self.setMouseTracking(False)
         self.setFocusPolicy(Qt.NoFocus)
 
@@ -1915,7 +1963,7 @@ class ManualMapCanvas(QWidget):
         f1 = QFont('Monospace', 10, QFont.Bold)
         f2 = QFont('Monospace', 8)
         line1 = f'X: {self.pose_x:+.2f} m   Y: {self.pose_y:+.2f} m   θ: {theta_deg:+6.1f}°'
-        vel_str = f'[{src_tag}] v:{self.vel_v:+.2f} m/s  ω:{self.vel_w:+.2f} r/s  | '
+        vel_str = f'[{src_tag}] v:{self.vel_v:+.2f} m/s  ω:{self.vel_w:+.2f} rad/s  | '
 
         p.setFont(f1)
         w1 = p.fontMetrics().horizontalAdvance(line1)
@@ -1967,22 +2015,28 @@ class RunMonitorWindow(QMainWindow):
         self.ros_node = ros_node
         self.repo_root = _find_repo_root()
         self.active_proc: Optional[subprocess.Popen] = None
-        self._proc_kind: str = 'none'  # 'none' | 'preview' | 'run'
+        self._proc_kind: str = 'none'  # 'none' | 'preview' | 'bridge' | 'run'
         self._pending_launch_after_preview: bool = False
         self._active_csv_path: Optional[str] = None
         self._run_counter: int = 0
         self._manual_map_active: bool = False
+        self._held_drive_keys: set[int] = set()
         self._last_ui_styles: dict[str, tuple[str, str]] = {}
 
-        self.setWindowTitle('MCT443s AMR — Competition Run & Monitor Studio (Zero-Load DDS)')
-        self.resize(1320, 860)
+        self.setWindowTitle('MCT443s AMR — Run control')
+        screen = self.screen().availableGeometry()
+        self.resize(min(1320, screen.width()), min(860, screen.height() - 50))
+        self._launch_timer = QTimer(self)
+        self._launch_timer.setSingleShot(True)
+        self._launch_timer.timeout.connect(self._launch_pending_run)
         self._apply_theme()
 
         self.log_signal.connect(self._append_log)
         self.proc_done_signal.connect(self._on_proc_done)
 
         self._build_ui()
-        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self.trigger_estop)
+        self._refresh_ui()
+        QApplication.instance().installEventFilter(self)
 
         # 15 Hz UI refresh
         self.ui_timer = QTimer(self)
@@ -1990,232 +2044,334 @@ class RunMonitorWindow(QMainWindow):
         self.ui_timer.start(66)
 
     def _apply_theme(self) -> None:
+        palette = self.palette()
+        palette.setColor(QPalette.Base, QColor('#0c1522'))
+        palette.setColor(QPalette.Window, QColor('#131d2b'))
+        palette.setColor(QPalette.Button, QColor('#22334a'))
+        palette.setColor(QPalette.ButtonText, QColor('#bce2ff'))
+        palette.setColor(QPalette.Text, QColor('#72dfff'))
+        palette.setColor(QPalette.Highlight, QColor('#247597'))
+        self.setPalette(palette)
         self.setStyleSheet("""
-            QMainWindow, QWidget { background-color: #0b1120; color: #e2e8f0; font-family: 'Segoe UI', 'Ubuntu', sans-serif; font-size: 9.5pt; }
-            QGroupBox { background-color: #111827; border: 1px solid #1e293b; border-radius: 8px; margin-top: 12px; padding: 10px 8px 8px 8px; font-weight: bold; color: #7dd3fc; }
-            QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 6px; }
-            QPushButton { background-color: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 6px 12px; font-weight: bold; }
-            QPushButton:hover { background-color: #334155; border-color: #38bdf8; }
-            QPushButton:disabled { background-color: #0f172a; color: #475569; border-color: #1e293b; }
-            QPushButton#btnGo { background-color: #047857; border-color: #10b981; font-size: 11pt; padding: 10px; }
-            QPushButton#btnGo:hover { background-color: #059669; }
-            QPushButton#btnStop { background-color: #b91c1c; border-color: #ef4444; font-size: 10.5pt; padding: 10px; }
-            QPushButton#btnStop:hover { background-color: #dc2626; }
-            QPushButton#btnEstop { background-color: #dc2626; border: 2px solid #fca5a5; color: #ffffff; font-size: 11pt; padding: 8px 18px; }
-            QPushButton#btnEstop:hover { background-color: #ef4444; }
-            QPushButton#btnPreset { background-color: #1e3a5f; border-color: #38bdf8; text-align: left; padding: 7px 10px; }
-            QPushButton#btnPreset:hover { background-color: #254b7a; }
-            QPushButton#btnPreview { background-color: #0369a1; border-color: #38bdf8; padding: 8px; }
-            QPushButton#btnPreview:hover { background-color: #0284c7; }
-            QPushButton#btnPreviewActive { background-color: #b45309; border-color: #f59e0b; padding: 8px; }
-            QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit { background-color: #0f172a; border: 1px solid #334155; border-radius: 4px; padding: 4px 6px; color: #f8fafc; }
-            QPlainTextEdit { background-color: #070d19; color: #cbd5e1; border: 1px solid #1e293b; border-radius: 6px; font-family: 'DejaVu Sans Mono', monospace; font-size: 8.5pt; }
-            QTableWidget { background-color: #070d19; alternate-background-color: #0f172a; gridline-color: #1e293b; border: 1px solid #1e293b; border-radius: 6px; }
-            QHeaderView::section { background-color: #1e293b; color: #93c5fd; padding: 5px; border: none; font-weight: bold; }
-            QProgressBar { background-color: #0f172a; border: 1px solid #334155; border-radius: 6px; text-align: center; height: 24px; font-weight: bold; }
-            QProgressBar::chunk { background-color: #10b981; border-radius: 5px; }
+            QMainWindow { background: #0b111b; }
+            QWidget { color: #e4edf7; font: 10pt 'Ubuntu', sans-serif; }
+            QFrame#panel, QTabWidget::pane {
+                background: #131d2b; border: 1px solid #263449; border-radius: 9px;
+            }
+            QFrame#divider { background: #29374a; max-height: 1px; }
+            QLabel#brand { font-size: 14pt; font-weight: bold; color: #f5faff; }
+            QLabel#section { color: #8ca5bf; font-size: 8.5pt; font-weight: bold; letter-spacing: 1px; }
+            QLabel#caption { color: #a3b5ca; font-size: 9pt; }
+            QLabel#metric { font: bold 11pt 'DejaVu Sans Mono'; }
+            QLabel#readout { font: bold 15pt 'DejaVu Sans Mono'; }
+            QTabWidget::pane { top: -1px; border-top-left-radius: 0; }
+            QTabBar::tab {
+                color: #9baec4; background: #0e1724; border: 1px solid #263449;
+                border-top-left-radius: 7px; border-top-right-radius: 7px;
+                padding: 9px 18px; font-weight: bold;
+            }
+            QTabBar::tab:selected { color: #65deff; background: #131d2b; border-bottom: 2px solid #48cdf3; }
+            QTabBar::tab:hover:!selected { background: #1a2a3c; }
+            QTabBar::tab:disabled, QWidget:disabled { color: #718298; }
+            QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
+            QScrollBar:vertical { background: #101825; width: 9px; }
+            QScrollBar::handle:vertical { background: #3e526a; min-height: 25px; border-radius: 4px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QSplitter::handle { background: #0b111b; }
+            QSplitter::handle:hover { background: #355471; }
+            QPushButton {
+                background: #203047; color: #e3edfa; border: 1px solid #354860;
+                border-radius: 6px; padding: 6px 10px; font-weight: bold;
+            }
+            QPushButton:hover, QPushButton:focus { background: #2d415a; border-color: #64d8fe; }
+            QPushButton:pressed, QPushButton:checked { background: #12415a; color: #76e4ff; }
+            QPushButton#btnGo { background: #38c8ee; color: #071722; border-color: #6ce1ff; font-size: 11pt; padding: 9px; }
+            QPushButton#btnGo:hover { background: #77e2ff; }
+            QPushButton#btnStop, QPushButton#danger { background: #38202b; color: #ff9aa6; border-color: #7e3848; }
+            QPushButton#btnEstop { background: #d22942; border: 1px solid #ff6272; color: white; font-size: 11pt; padding: 9px 16px; }
+            QPushButton#btnEstop:hover, QPushButton#btnStop:hover, QPushButton#danger:hover { background: #ed3850; color: white; }
+            QPushButton#btnPreset:checked { background: #10374a; border-color: #38c8ee; color: #76e4ff; }
+            QPushButton#btnPreview { color: #7ce1ff; background: #162f43; border-color: #275570; }
+            QPushButton#btnPreview:hover { background: #21445d; }
+            QPushButton#btnPreviewActive { background: #593c1a; border-color: #f7b857; color: #ffcf83; }
+            QPushButton:disabled, QPushButton#btnGo:disabled, QPushButton#btnStop:disabled,
+            QPushButton#btnPreview:disabled, QPushButton#btnPreset:disabled {
+                background: #152030; color: #728399; border-color: #29394d;
+            }
+            QComboBox, QDoubleSpinBox, QLineEdit {
+                background: #0c1522; border: 1px solid #304259; border-radius: 5px; padding: 5px 7px;
+                selection-background-color: #125573;
+            }
+            QComboBox:focus, QDoubleSpinBox:focus, QLineEdit:focus { border-color: #4fc9ec; }
+            QComboBox QAbstractItemView { background: #152338; selection-background-color: #22506a; }
+            QCheckBox { spacing: 7px; }
+            QCheckBox#arm, QCheckBox#guard { color: #ffbd68; font-weight: bold; }
+            QPlainTextEdit, QTableWidget {
+                background: #0c1522; alternate-background-color: #142137; border: none;
+                color: #bdcede; selection-background-color: #174261;
+            }
+            QPlainTextEdit { font: 9pt 'DejaVu Sans Mono'; padding: 6px; }
+            QHeaderView::section { background: #1d2d43; color: #a7bdd5; padding: 5px; border: none; font-weight: bold; }
+            QProgressBar { background: #2b3c51; border: none; border-radius: 3px; }
+            QProgressBar::chunk { background: #49d3f7; border-radius: 3px; }
         """)
+
+    @staticmethod
+    def _label(text: str, role: str = 'caption') -> QLabel:
+        label = QLabel(text)
+        label.setObjectName(role)
+        return label
+
+    @staticmethod
+    def _panel() -> QFrame:
+        panel = QFrame()
+        panel.setObjectName('panel')
+        return panel
+
+    @staticmethod
+    def _scroll_page(content: QWidget) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(content)
+        return scroll
 
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(10, 8, 10, 8)
-        root.setSpacing(8)
+        root.setContentsMargins(12, 10, 12, 12)
+        root.setSpacing(10)
+        self._build_header(root)
 
-        # ---- Top Bar: Pi Connection + Live Badge + Spacebar E-STOP ----
-        top = QFrame()
-        top.setStyleSheet('QFrame { background:#111827; border:1px solid #1e293b; border-radius:8px; }')
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        root.addLayout(body, 1)
+        self.controls = QTabWidget()
+        self.controls.tabBar().setExpanding(True)
+        self.controls.tabBar().setFocusPolicy(Qt.NoFocus)
+        self.controls.addTab(self._build_race_page(), 'Race setup')
+        self.controls.addTab(self._build_manual_page(), 'Manual drive')
+        # Allow for larger system fonts without consuming the map on laptop screens.
+        width = max(364, round(3.7 * self.logicalDpiX()))
+        for spin in self.controls.findChildren(QDoubleSpinBox):
+            spin.setButtonSymbols(QDoubleSpinBox.PlusMinus)
+        for check in self.controls.findChildren(QCheckBox):
+            check.setPalette(self.palette())
+        self.controls.setFixedWidth(width)
+        self.controls.tabBar().setFixedWidth(width)
+        body.addWidget(self.controls)
+
+        monitor = QSplitter(Qt.Vertical)
+        monitor.setChildrenCollapsible(False)
+        monitor.setHandleWidth(10)
+        monitor.addWidget(self._build_monitor())
+        monitor.addWidget(self._build_history())
+        monitor.setStretchFactor(0, 1)
+        monitor.setStretchFactor(1, 0)
+        monitor.setSizes([520, 155])
+        body.addWidget(monitor, 1)
+
+        self.controls.currentChanged.connect(self._on_page_changed)
+        self.cmb_exec.currentIndexChanged.connect(self._sync_controls)
+        self._sync_controls()
+        self._append_log('[Ready] Select a preset or adjust the run settings. Space triggers E-STOP.')
+
+    def _build_header(self, root: QVBoxLayout) -> None:
+        top = self._panel()
         tl = QHBoxLayout(top)
-        tl.setContentsMargins(10, 6, 10, 6)
-
+        tl.setContentsMargins(10, 9, 10, 9)
+        tl.setSpacing(6)
+        mark = QLabel()
+        logo = QPixmap(32, 32)
+        logo.fill(Qt.transparent)
+        painter = QPainter(logo)
+        painter.setRenderHint(QPainter.Antialiasing)
+        for x, color in [(2, '#42d3fb'), (13, '#218abd')]:
+            painter.setPen(QPen(QColor(color), 5, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin))
+            painter.drawPolyline(QPolygonF([QPointF(x+2, 6), QPointF(x+11, 16), QPointF(x+2, 26)]))
+        painter.end()
+        mark.setPixmap(logo)
+        tl.addWidget(mark)
+        tl.addWidget(self._label('Run control', 'brand'))
         self.cmb_exec = QComboBox()
-        self.cmb_exec.addItems(['Remote Pi 4 (SSH)', 'Local ROS 2'])
+        self.cmb_exec.addItems(['Remote Pi 4', 'Local ROS 2'])
         self.cmb_pi_host = QComboBox()
         self.cmb_pi_host.setEditable(True)
         self.cmb_pi_host.setInsertPolicy(QComboBox.InsertAtTop)
-        self.cmb_pi_host.setFixedWidth(185)
+        self.cmb_pi_host.setFixedWidth(176)
+        self.cmb_pi_host.setToolTip('SSH target (user@host)')
         saved_host = _load_saved_pi_host()
-        known_hosts = [saved_host, 'amr@192.168.8.238', 'amr@172.20.10.3']
-        seen_h: list[str] = []
-        for h in known_hosts:
-            if h and h not in seen_h:
-                seen_h.append(h)
-                self.cmb_pi_host.addItem(h)
+        for host in dict.fromkeys([saved_host, 'amr@192.168.8.238', 'amr@172.20.10.3']):
+            if host:
+                self.cmb_pi_host.addItem(host)
         self.cmb_pi_host.setCurrentText(saved_host)
         self.cmb_pi_host.currentTextChanged.connect(lambda t: _save_pi_host(t) if '@' in t else None)
-        self.txt_pi_ws = QLineEdit('~/MCT443s-AMR-Project/ros2_ws')
-        self.txt_pi_ws.setFixedWidth(220)
-
-        btn_ssh = QPushButton('Test SSH')
-        btn_ssh.clicked.connect(self.test_ssh_connection)
-        btn_kill_pi = QPushButton('Kill Pi ROS')
-        btn_kill_pi.setToolTip('Force-stop any leftover ROS 2 launch/nodes on Raspberry Pi 4')
-        btn_kill_pi.clicked.connect(self.kill_remote_ros)
-
-        self.lbl_conn = QLabel('● IDLE (No Active Run)')
-        self.lbl_conn.setStyleSheet('color:#94a3b8; font-weight:bold; padding:0 8px;')
-
-        btn_rel = QPushButton('Release E-STOP')
-        btn_rel.clicked.connect(self.release_estop)
-        btn_estop = QPushButton('🛑 E-STOP (SPACE)')
+        self.btn_ssh = QPushButton('Test SSH')
+        self.btn_ssh.clicked.connect(self.test_ssh_connection)
+        self.btn_tools = QPushButton('Pi tools')
+        self.btn_tools.setCheckable(True)
+        self.lbl_conn = QLabel()
+        btn_release = QPushButton('Release E-STOP')
+        btn_release.clicked.connect(self.release_estop)
+        btn_estop = QPushButton('E-STOP   [Space]')
         btn_estop.setObjectName('btnEstop')
         btn_estop.clicked.connect(self.trigger_estop)
 
-        tl.addWidget(QLabel('Target:'))
         tl.addWidget(self.cmb_exec)
-        tl.addWidget(QLabel('Pi:'))
         tl.addWidget(self.cmb_pi_host)
-        tl.addWidget(QLabel('WS:'))
-        tl.addWidget(self.txt_pi_ws)
-        tl.addWidget(btn_ssh)
-        tl.addWidget(btn_kill_pi)
-        tl.addStretch(1)
+        tl.addWidget(self.btn_ssh)
+        tl.addWidget(self.btn_tools)
+        tl.addStretch()
         tl.addWidget(self.lbl_conn)
-        tl.addWidget(btn_rel)
+        tl.addWidget(btn_release)
         tl.addWidget(btn_estop)
         root.addWidget(top)
 
-        # ---- Main Body: Left Controls | Right Live Monitor ----
-        body_split = QSplitter(Qt.Vertical)
-        upper = QWidget()
-        ul = QHBoxLayout(upper)
-        ul.setContentsMargins(0, 0, 0, 0)
-        ul.setSpacing(8)
+        self.pi_tools = self._panel()
+        tools = QHBoxLayout(self.pi_tools)
+        self.txt_pi_ws = QLineEdit('~/MCT443s-AMR-Project/ros2_ws')
+        tools.addWidget(self._label('Pi workspace'))
+        tools.addWidget(self.txt_pi_ws, 1)
+        btn_kill_pi = QPushButton('Stop all Pi ROS nodes')
+        btn_kill_pi.setObjectName('danger')
+        btn_kill_pi.setToolTip('Force-stop any leftover ROS 2 launch processes and nodes on the Pi')
+        btn_kill_pi.clicked.connect(self.kill_remote_ros)
+        tools.addWidget(btn_kill_pi)
+        self.pi_tools.hide()
+        self.btn_tools.toggled.connect(self.pi_tools.setVisible)
+        root.addWidget(self.pi_tools)
 
-        # === Left Column: Presets + Run Configuration + Launch Buttons ===
-        left_col = QVBoxLayout()
-        left_col.setSpacing(8)
-
-        gb_pre = QGroupBox('One-Click Competition Presets')
-        pl = QVBoxLayout(gb_pre)
-        presets = [
-            ('🏁 Task 2 · Fast (10.02 m · Auto Lane)', 1, 'fast', 10.02, 0, 1.08, 1.28),
-            ('🐢 Task 2 · Safe (10.02 m · Auto Lane)', 1, 'safe', 10.02, 0, 0.90, 1.10),
-            ('🏁 Task 1 · Fast (10.02 m · Single Lane)', 0, 'fast', 10.02, 1, 0.60, 0.80),
-            ('🐢 Task 1 · Safe (10.02 m · Single Lane)', 0, 'safe', 10.02, 1, 0.60, 0.80),
-        ]
-        for label, task_i, mode_s, dist_m, lane_i, det_m, clr_m in presets:
-            b = QPushButton(label)
-            b.setObjectName('btnPreset')
-            b.clicked.connect(
-                lambda _=False, ti=task_i, ms=mode_s, dm=dist_m, li=lane_i, dt=det_m, cl=clr_m:
-                self._apply_preset(ti, ms, dm, li, dt, cl)
-            )
-            pl.addWidget(b)
-        left_col.addWidget(gb_pre)
-
-        gb_cfg = QGroupBox('Run Configuration (real.launch.py)')
-        cf = QFormLayout(gb_cfg)
+    def _build_race_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.race_fields = QWidget()
+        fields = QVBoxLayout(self.race_fields)
+        fields.setContentsMargins(14, 12, 14, 8)
+        fields.setSpacing(9)
+        fields.addWidget(self._label('COMPETITION PRESETS', 'section'))
+        presets = QGridLayout()
+        presets.setSpacing(6)
+        self.preset_buttons = {}
+        for task, mode, lane, detect, clear in [
+            (0, 'safe', 1, 0.60, 0.80), (0, 'fast', 1, 0.60, 0.80),
+            (1, 'safe', 0, 0.90, 1.10), (1, 'fast', 0, 1.08, 1.28),
+        ]:
+            button = QPushButton(f'Task {task + 1}  ·  {mode.title()}')
+            button.setObjectName('btnPreset')
+            button.setCheckable(True)
+            values = (task, mode, 10.02, lane, detect, clear)
+            button.clicked.connect(lambda _, args=values: self._apply_preset(*args))
+            self.preset_buttons[values] = button
+            presets.addWidget(button, task, int(mode == 'fast'))
+        fields.addLayout(presets)
+        fields.addSpacing(3)
+        fields.addWidget(self._label('RUN PARAMETERS', 'section'))
         self.cmb_task = QComboBox()
-        self.cmb_task.addItems(['Task 1 (Single Lane · E-Stop)', 'Task 2 (Two-Lane · Switch)'])
+        self.cmb_task.addItems(['Task 1 · Single lane', 'Task 2 · Lane switching'])
         self.cmb_task.setCurrentIndex(1)
         self.cmb_task.currentIndexChanged.connect(self._on_task_changed)
-
         self.cmb_mode = QComboBox()
         self.cmb_mode.addItems(['fast', 'safe'])
-        self.cmb_mode.setCurrentText('fast')
         self.cmb_mode.currentTextChanged.connect(self._on_mode_changed)
-
-        self.spn_v_cruise = QDoubleSpinBox()
-        self.spn_v_cruise.setRange(0.20, 1.00)
-        self.spn_v_cruise.setSingleStep(0.02)
-        self.spn_v_cruise.setDecimals(2)
-        self.spn_v_cruise.setValue(0.80)
-        self.spn_v_cruise.setSuffix(' m/s')
-
-        self.spn_v_switch = QDoubleSpinBox()
-        self.spn_v_switch.setRange(0.20, 0.85)
-        self.spn_v_switch.setSingleStep(0.02)
-        self.spn_v_switch.setDecimals(2)
-        self.spn_v_switch.setValue(0.65)
-        self.spn_v_switch.setSuffix(' m/s')
-
-        self.spn_dist = QDoubleSpinBox()
-        self.spn_dist.setRange(1.0, 20.0)
-        self.spn_dist.setSingleStep(0.5)
-        self.spn_dist.setDecimals(2)
-        self.spn_dist.setValue(10.02)
-        self.spn_dist.setSuffix(' m')
-
         self.cmb_lane = QComboBox()
-        self.cmb_lane.addItem('Auto-Detect 3-Tape (0)', 0)
-        self.cmb_lane.addItem('Right Lane (+1)', 1)
-        self.cmb_lane.addItem('Left Lane (-1)', -1)
+        self.cmb_lane.addItem('Auto-detect (3 tapes)', 0)
+        self.cmb_lane.addItem('Right lane (+1)', 1)
+        self.cmb_lane.addItem('Left lane (−1)', -1)
+        cruise, switch = self._PROFILE_SPEEDS[self.cmb_mode.currentText()]
+        self.spn_v_cruise = self._spin(0.20, 1.00, 0.02, cruise, ' m/s')
+        self.spn_v_switch = self._spin(0.20, 0.85, 0.02, switch, ' m/s')
+        self.spn_dist = self._spin(1.0, 20.0, 0.50, 10.02, ' m')
+        self.spn_det = self._spin(0.30, 1.40, 0.02, 1.08, ' m')
+        self.spn_clr = self._spin(0.40, 1.60, 0.02, 1.28, ' m')
+        self.spn_det.setToolTip('ToF obstacle detection distance')
+        self.spn_clr.setToolTip('ToF obstacle clear distance')
+        params = QGridLayout()
+        params.setHorizontalSpacing(8)
+        params.setVerticalSpacing(6)
+        for row, (name, combo) in enumerate([('Task', self.cmb_task), ('Start lane', self.cmb_lane)]):
+            params.addWidget(self._label(name), row, 0)
+            params.addWidget(combo, row, 1, 1, 3)
+        for i, (name, control) in enumerate([
+            ('Profile', self.cmb_mode), ('Length', self.spn_dist),
+            ('Cruise', self.spn_v_cruise), ('Switch', self.spn_v_switch),
+            ('Detect', self.spn_det), ('Clear', self.spn_clr),
+        ]):
+            row, col = 2 + i // 2, 2 * (i % 2)
+            params.addWidget(self._label(name), row, col)
+            params.addWidget(control, row, col + 1)
+        params.setColumnStretch(1, 1)
+        params.setColumnStretch(3, 1)
+        fields.addLayout(params)
+        for combo in (self.cmb_task, self.cmb_mode, self.cmb_lane):
+            combo.currentIndexChanged.connect(self._sync_preset)
+        for spin in (self.spn_v_cruise, self.spn_v_switch, self.spn_dist, self.spn_det, self.spn_clr):
+            spin.valueChanged.connect(self._sync_preset)
+        self._sync_preset()
 
-        self.spn_det = QDoubleSpinBox()
-        self.spn_det.setRange(0.30, 1.40)
-        self.spn_det.setSingleStep(0.02)
-        self.spn_det.setValue(1.08)
-        self.spn_det.setSuffix(' m')
-
-        self.spn_clr = QDoubleSpinBox()
-        self.spn_clr.setRange(0.40, 1.60)
-        self.spn_clr.setSingleStep(0.02)
-        self.spn_clr.setValue(1.28)
-        self.spn_clr.setSuffix(' m')
-
-        self.chk_zero_dds = QCheckBox('Race Mode: Zero Wi-Fi DDS (Localhost on Pi)')
+        fields.addSpacing(3)
+        fields.addWidget(self._label('TELEMETRY', 'section'))
+        self.chk_zero_dds = QCheckBox('Race mode  ·  No Wi-Fi DDS')
         self.chk_zero_dds.setChecked(True)
-        self.chk_zero_dds.setStyleSheet('color:#22c55e; font-weight:bold;')
-        self.chk_zero_dds.setToolTip(
-            'Runs ROS 2 strictly on Pi localhost (zero Wi-Fi DDS packets, zero hotspot stalls). '
-            'FSM, timer, active lane & E-STOP still work via SSH.'
-        )
+        self.chk_zero_dds.setToolTip('Keep ROS 2 on the Pi. State, timer and lane updates use SSH.')
         self.chk_zero_dds.toggled.connect(self._on_zero_dds_toggled)
-
-        self.chk_live_video = QCheckBox('Live BEV Camera during motion (DDS mode)')
-        self.chk_live_video.setChecked(False)
-        self.chk_live_video.setToolTip(
-            'Streams /perception/debug_image/compressed (BEST_EFFORT depth=1) while driving. '
-            'Automatically switches off Zero Wi-Fi DDS mode.'
-        )
+        self.chk_live_video = QCheckBox('Live BEV camera during run')
+        self.chk_live_video.setToolTip('Uses DDS and turns off race mode.')
         self.chk_live_video.toggled.connect(self._on_live_video_toggled)
-
-        self.chk_record_csv = QCheckBox('Save local telemetry CSV per run (DDS mode)')
+        self.chk_record_csv = QCheckBox('Save telemetry CSV')
         self.chk_record_csv.setChecked(True)
+        self.telemetry_hint = self._label('')
+        self.telemetry_hint.setWordWrap(True)
+        for control in (self.chk_zero_dds, self.chk_live_video, self.chk_record_csv, self.telemetry_hint):
+            fields.addWidget(control)
+        fields.addStretch()
+        layout.addWidget(self._scroll_page(self.race_fields), 1)
 
-        cf.addRow('Task:', self.cmb_task)
-        cf.addRow('Speed Mode:', self.cmb_mode)
-        cf.addRow('Cruise Speed:', self.spn_v_cruise)
-        cf.addRow('Switch Speed:', self.spn_v_switch)
-        cf.addRow('Track Length:', self.spn_dist)
-        cf.addRow('Start Lane:', self.cmb_lane)
-        cf.addRow('ToF Detect:', self.spn_det)
-        cf.addRow('ToF Clear:', self.spn_clr)
-        cf.addRow(self.chk_zero_dds)
-        cf.addRow(self.chk_live_video)
-        cf.addRow(self.chk_record_csv)
-        left_col.addWidget(gb_cfg)
-
-        # Pre-Run Camera Alignment Check button (Motors OFF)
-        self.btn_preview = QPushButton('📷  Pre-Run Camera Check (Motors OFF)')
+        divider = QFrame()
+        divider.setObjectName('divider')
+        divider.setFixedHeight(1)
+        layout.addWidget(divider)
+        actions = QGridLayout()
+        actions.setContentsMargins(12, 10, 12, 12)
+        actions.setSpacing(8)
+        self.btn_preview = QPushButton('Camera check  ·  Motors off')
         self.btn_preview.setObjectName('btnPreview')
-        self.btn_preview.setToolTip(
-            'Starts ONLY camera_node + lane_node on the Pi (ESP32/motors stay OFF) to check '
-            '3-tape alignment & auto-lane detection. Automatically stops when you click LAUNCH RUN.'
-        )
+        self.btn_preview.setToolTip('Check tape alignment and lane detection. Launching a run stops the preview.')
         self.btn_preview.clicked.connect(self.toggle_camera_preview)
-        left_col.addWidget(self.btn_preview)
-
-        # Launch & Stop buttons
-        row_act = QHBoxLayout()
-        self.btn_go = QPushButton('▶  LAUNCH RUN')
+        self.btn_go = QPushButton('▶   Launch run')
         self.btn_go.setObjectName('btnGo')
         self.btn_go.clicked.connect(self.launch_run)
-        self.btn_stop = QPushButton('■  STOP RUN')
+        self.btn_stop = QPushButton('■   Stop')
         self.btn_stop.setObjectName('btnStop')
+        self.btn_stop.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.btn_stop.clicked.connect(self.stop_active_process)
-        row_act.addWidget(self.btn_go, 2)
-        row_act.addWidget(self.btn_stop, 1)
-        left_col.addLayout(row_act)
+        actions.addWidget(self.btn_preview, 0, 0, 1, 2)
+        actions.addWidget(self.btn_go, 1, 0)
+        actions.addWidget(self.btn_stop, 1, 1)
+        actions.setColumnStretch(0, 2)
+        actions.setColumnStretch(1, 1)
+        layout.addLayout(actions)
+        return page
 
-        # ---- Manual Test Drive (Safe Gated Teleop — zero /cmd_vel conflict) ----
-        gb_man = QGroupBox('🎮 Manual Test Drive (Safe Teleop)')
-        ml = QVBoxLayout(gb_man)
-        ml.setSpacing(6)
+    @staticmethod
+    def _spin(low: float, high: float, step: float, value: float, suffix: str) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        spin.setRange(low, high)
+        spin.setSingleStep(step)
+        spin.setValue(value)
+        spin.setSuffix(suffix)
+        return spin
 
-        self.btn_bridge = QPushButton('🔌  Start Manual Bridge (ESP32 + EKF + ToF)')
+    def _build_manual_page(self) -> QWidget:
+        self.manual_fields = QWidget()
+        ml = QVBoxLayout(self.manual_fields)
+        ml.setContentsMargins(12, 12, 12, 12)
+        ml.setSpacing(7)
+        ml.addWidget(self._label('MANUAL DRIVE', 'section'))
+
+        self.btn_bridge = QPushButton('Start manual bridge')
         self.btn_bridge.setObjectName('btnPreview')
         self.btn_bridge.setToolTip(
             'Starts ESP32 bridge + encoder/ToF calibration + obstacle_node + EKF IMU fusion on Pi '
@@ -2225,18 +2381,14 @@ class RunMonitorWindow(QMainWindow):
         ml.addWidget(self.btn_bridge)
 
         tof_row = QHBoxLayout()
-        self.chk_tof_guard = QCheckBox('🛡️ ToF Fwd Stop <')
+        self.chk_tof_guard = QCheckBox('ToF stop below')
         self.chk_tof_guard.setChecked(True)
-        self.chk_tof_guard.setStyleSheet('color:#fb923c; font-weight:bold;')
+        self.chk_tof_guard.setObjectName('guard')
         self.chk_tof_guard.setToolTip(
             'Blocks forward motion (D-pad & Go-To) if ToF sees an obstacle closer than this distance; '
             'reverse and in-place turning remain allowed.'
         )
-        self.spn_tof_guard = QDoubleSpinBox()
-        self.spn_tof_guard.setRange(0.15, 1.00)
-        self.spn_tof_guard.setSingleStep(0.05)
-        self.spn_tof_guard.setValue(0.35)
-        self.spn_tof_guard.setSuffix(' m')
+        self.spn_tof_guard = self._spin(0.15, 1.00, 0.05, 0.35, ' m')
         self.chk_tof_guard.toggled.connect(lambda _=False: self._sync_tof_guard())
         self.spn_tof_guard.valueChanged.connect(lambda _=0.0: self._sync_tof_guard())
         self.lbl_tof_guard = QLabel('OK')
@@ -2248,8 +2400,9 @@ class RunMonitorWindow(QMainWindow):
         ml.addLayout(tof_row)
 
         arm_row = QHBoxLayout()
-        self.chk_arm_teleop = QCheckBox('🔓 ARM Manual Drive')
-        self.chk_arm_teleop.setStyleSheet('color:#fbbf24; font-weight:bold;')
+        self.chk_arm_teleop = QCheckBox('Arm drive')
+        self.chk_arm_teleop.setToolTip('Switching to Race setup disarms manual drive.')
+        self.chk_arm_teleop.setObjectName('arm')
         self.chk_arm_teleop.toggled.connect(self._on_teleop_arm_toggled)
         self.chk_latch_teleop = QCheckBox('Latch')
         self.chk_latch_teleop.setToolTip('Checked = click once to hold speed; Unchecked = hold button/key to move.')
@@ -2262,21 +2415,21 @@ class RunMonitorWindow(QMainWindow):
         ml.addLayout(arm_row)
 
         spd_row = QHBoxLayout()
-        self.spn_man_v = QDoubleSpinBox()
-        self.spn_man_v.setRange(0.08, 0.74)
-        self.spn_man_v.setSingleStep(0.05)
-        self.spn_man_v.setValue(0.30)
-        self.spn_man_v.setSuffix(' m/s')
-        self.spn_man_w = QDoubleSpinBox()
-        self.spn_man_w.setRange(0.15, 1.80)
-        self.spn_man_w.setSingleStep(0.10)
-        self.spn_man_w.setValue(0.80)
-        self.spn_man_w.setSuffix(' r/s')
-        spd_row.addWidget(QLabel('v:'))
+        self.spn_man_v = self._spin(0.08, 0.74, 0.05, 0.30, ' m/s')
+        self.spn_man_w = self._spin(MIN_TURN_RADPS, MAX_TURN_RADPS, 0.10, 0.80, ' rad/s')
+        self.spn_man_w.setToolTip(
+            f'Manual rotation rate or Go-To angular speed limit (Go-To floor {MIN_GOTO_TURN_RADPS:.2f} rad/s). '
+            'Positive is CCW. Skid-steer breakaway on floor is ~0.42 rad/s.'
+        )
+        self.spn_man_w.valueChanged.connect(self.ros_node.update_turn_rate)
+        spd_row.addWidget(self._label('Speed'))
         spd_row.addWidget(self.spn_man_v)
-        spd_row.addWidget(QLabel('ω:'))
+        spd_row.addWidget(self._label('Turn'))
         spd_row.addWidget(self.spn_man_w)
         ml.addLayout(spd_row)
+        self.lbl_turn_rate = self._label('')
+        self.lbl_turn_rate.setToolTip('Rotation in rad/s. EKF uses filtered odometry. ENC uses wheel odometry.')
+        ml.addWidget(self.lbl_turn_rate)
 
         dpad = QGridLayout()
         dpad.setSpacing(4)
@@ -2285,6 +2438,7 @@ class RunMonitorWindow(QMainWindow):
         def _mk_drive_btn(label: str, v_sign: float, w_sign: float) -> QPushButton:
             b = QPushButton(label)
             b.setEnabled(False)
+            b.setFocusPolicy(Qt.NoFocus)
             b.setMinimumHeight(32)
             if v_sign == 0.0 and w_sign == 0.0:
                 b.setObjectName('btnStop')
@@ -2296,41 +2450,26 @@ class RunMonitorWindow(QMainWindow):
             return b
 
         dpad.addWidget(_mk_drive_btn('▲ W · Fwd', +1.0, 0.0), 0, 1)
-        dpad.addWidget(_mk_drive_btn('◄ A · Left', 0.0, +1.0), 1, 0)
+        dpad.addWidget(_mk_drive_btn('↺ A · CCW', 0.0, +1.0), 1, 0)
         dpad.addWidget(_mk_drive_btn('■ STOP', 0.0, 0.0), 1, 1)
-        dpad.addWidget(_mk_drive_btn('► D · Right', 0.0, -1.0), 1, 2)
+        dpad.addWidget(_mk_drive_btn('↻ D · CW', 0.0, -1.0), 1, 2)
         dpad.addWidget(_mk_drive_btn('▼ S · Rev', -1.0, 0.0), 2, 1)
         ml.addLayout(dpad)
+        ml.addWidget(self._label('WASD or arrows to drive  ·  X to stop'))
 
         # ---- Go-To Pose (x, y, theta) Manual Testing ----
         sep = QFrame()
-        sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet('color:#1e293b;')
+        sep.setFixedHeight(1)
+        sep.setObjectName('divider')
         ml.addWidget(sep)
-        lbl_gt = QLabel('🎯 Go-To Pose (x, y, θ) — Free Test')
-        lbl_gt.setStyleSheet('color:#38bdf8; font-weight:bold; font-size:9pt;')
-        ml.addWidget(lbl_gt)
+        ml.addWidget(self._label('GO TO POSE', 'section'))
 
         gt_grid = QGridLayout()
-        gt_grid.setSpacing(4)
-        self.spn_gt_x = QDoubleSpinBox()
-        self.spn_gt_x.setRange(-5.0, 10.0)
-        self.spn_gt_x.setSingleStep(0.10)
-        self.spn_gt_x.setValue(1.00)
-        self.spn_gt_x.setSuffix(' m')
-
-        self.spn_gt_y = QDoubleSpinBox()
-        self.spn_gt_y.setRange(-5.0, 5.0)
-        self.spn_gt_y.setSingleStep(0.10)
-        self.spn_gt_y.setValue(0.00)
-        self.spn_gt_y.setSuffix(' m')
-
-        self.spn_gt_th = QDoubleSpinBox()
-        self.spn_gt_th.setRange(-180.0, 180.0)
-        self.spn_gt_th.setSingleStep(15.0)
+        gt_grid.setSpacing(6)
+        self.spn_gt_x = self._spin(-5.0, 10.0, 0.10, 1.00, ' m')
+        self.spn_gt_y = self._spin(-5.0, 5.0, 0.10, 0.00, ' m')
+        self.spn_gt_th = self._spin(-180.0, 180.0, 15.0, 0.0, ' °')
         self.spn_gt_th.setDecimals(0)
-        self.spn_gt_th.setValue(0.0)
-        self.spn_gt_th.setSuffix(' °')
 
         gt_grid.addWidget(QLabel('X (fwd):'), 0, 0)
         gt_grid.addWidget(self.spn_gt_x, 0, 1)
@@ -2349,7 +2488,7 @@ class RunMonitorWindow(QMainWindow):
         ml.addLayout(gt_grid)
 
         gt_btns = QHBoxLayout()
-        self.btn_goto_go = QPushButton('🎯 Go to Pose')
+        self.btn_goto_go = QPushButton('Go to pose')
         self.btn_goto_go.setObjectName('btnGo')
         self.btn_goto_go.setEnabled(False)
         self.btn_goto_go.clicked.connect(self._start_goto_pose)
@@ -2367,13 +2506,14 @@ class RunMonitorWindow(QMainWindow):
         ml.addWidget(self.lbl_goto_status)
 
         self.lbl_man_pose = QLabel('Pose: X=+0.00m  Y=+0.00m  θ=+0°')
+        self.lbl_man_pose.setWordWrap(True)
         self.lbl_man_pose.setStyleSheet('color:#7dd3fc; font-size:8.5pt; font-family:Monospace; font-weight:bold;')
         ml.addWidget(self.lbl_man_pose)
 
         pose_btns = QHBoxLayout()
-        btn_zero_pose = QPushButton('⌖ Zero Pose (0,0,0°)')
+        btn_zero_pose = QPushButton('Zero pose')
         btn_zero_pose.clicked.connect(self._zero_manual_pose)
-        self.btn_ret_origin = QPushButton('↩ Return (0,0,0°)')
+        self.btn_ret_origin = QPushButton('Return to origin')
         self.btn_ret_origin.setEnabled(False)
         self.btn_ret_origin.clicked.connect(self._return_to_origin)
         self.teleop_btns.append(self.btn_ret_origin)
@@ -2381,161 +2521,188 @@ class RunMonitorWindow(QMainWindow):
         pose_btns.addWidget(self.btn_ret_origin)
         ml.addLayout(pose_btns)
 
-        left_col.addWidget(gb_man)
-        left_col.addStretch(1)
+        ml.addStretch()
+        self.lbl_goto_status.setWordWrap(True)
+        return self._scroll_page(self.manual_fields)
 
-        left_inner = QWidget()
-        left_inner.setLayout(left_col)
-        left_scroll = QScrollArea()
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setFrameShape(QFrame.NoFrame)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        left_scroll.setWidget(left_inner)
-        left_scroll.setFixedWidth(382)
-        ul.addWidget(left_scroll)
+    def _build_monitor(self) -> QWidget:
+        monitor = QWidget()
+        column = QVBoxLayout(monitor)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(10)
 
-        # === Right Column: FSM Banner + Metrics + 2D Track + Optional BEV + Scorecard ===
-        right_col = QVBoxLayout()
-        right_col.setSpacing(8)
-
-        # Banner row: FSM state + big digital timer
-        banner_row = QHBoxLayout()
-        self.lbl_fsm = QLabel('FSM STATE: IDLE')
-        self.lbl_fsm.setAlignment(Qt.AlignCenter)
-        self.lbl_fsm.setMinimumHeight(48)
-        self.lbl_fsm.setStyleSheet(
-            'background:#1e293b; color:#e2e8f0; border:2px solid #475569; '
-            'border-radius:8px; font-size:14pt; font-weight:bold;'
-        )
-        self.lbl_timer = QLabel('00.00 s')
-        self.lbl_timer.setAlignment(Qt.AlignCenter)
-        self.lbl_timer.setFixedWidth(155)
-        self.lbl_timer.setMinimumHeight(48)
-        self.lbl_timer.setStyleSheet(
-            'background:#0f172a; color:#38bdf8; border:2px solid #0284c7; '
-            'border-radius:8px; font-family:Monospace; font-size:16pt; font-weight:bold;'
-        )
-        banner_row.addWidget(self.lbl_fsm, 1)
-        banner_row.addWidget(self.lbl_timer)
-        right_col.addLayout(banner_row)
-
+        self.race_summary = self._panel()
+        summary = QGridLayout(self.race_summary)
+        summary.setContentsMargins(16, 12, 16, 13)
+        summary.setHorizontalSpacing(22)
+        summary.setVerticalSpacing(5)
+        self.lbl_fsm = self._label('Idle', 'readout')
+        self.lbl_timer = self._label('00.00 s', 'readout')
+        self.lbl_timer.setStyleSheet('color:#65deff;')
+        self.lbl_progress = self._label('', 'metric')
+        self.lbl_percent = self._label('', 'caption')
         self.prog_track = QProgressBar()
-        self.prog_track.setRange(0, 1002)
-        self.prog_track.setFormat('Track Progress: 0.00 m / 10.02 m (0.0%)')
-        right_col.addWidget(self.prog_track)
+        self.prog_track.setTextVisible(False)
+        self.prog_track.setFixedHeight(6)
+        summary.addWidget(self._label('RUN STATE', 'section'), 0, 0)
+        summary.addWidget(self.lbl_fsm, 1, 0)
+        summary.addWidget(self._label('ELAPSED', 'section'), 0, 1)
+        summary.addWidget(self.lbl_timer, 1, 1)
+        summary.setColumnStretch(2, 1)
+        summary.addWidget(self.lbl_progress, 0, 2)
+        summary.addWidget(self.lbl_percent, 0, 3)
+        summary.addWidget(self.prog_track, 1, 2, 1, 2)
+        column.addWidget(self.race_summary)
 
-        # 6 Telemetry Metric Cards
-        cards_grid = QGridLayout()
-        cards_grid.setSpacing(6)
+        self.telemetry = QWidget()
+        grid = QGridLayout(self.telemetry)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
         self.cards: dict[str, QLabel] = {}
-        card_specs = [
-            ('lane', 'Active Lane', 'AUTO (0)', '#38bdf8'),
-            ('vel', 'EKF Velocity (v / ω)', '0.00 m/s | +0.00 r/s', '#10b981'),
-            ('ey', 'Lateral Error (e_y)', '+0.0 cm (RMSE 0.0)', '#facc15'),
-            ('epsi', 'Heading / Cam Conf', '+0.0° | 0%', '#a78bfa'),
-            ('tof', 'ToF / Obstacle', 'Clear', '#fb923c'),
-            ('sw', 'Switches / Min ToF', '0 | -- m', '#f472b6'),
-        ]
-        for idx, (key, title, init_val, color) in enumerate(card_specs):
-            box = QFrame()
-            box.setStyleSheet('QFrame { background:#111827; border:1px solid #1e293b; border-radius:6px; }')
-            bl = QVBoxLayout(box)
-            bl.setContentsMargins(8, 5, 8, 5)
-            bl.setSpacing(2)
-            t_lbl = QLabel(title)
-            t_lbl.setStyleSheet('color:#94a3b8; font-size:8pt; font-weight:bold; border:none;')
-            v_lbl = QLabel(init_val)
-            v_lbl.setStyleSheet(f'color:{color}; font-size:11pt; font-weight:bold; font-family:Monospace; border:none;')
-            bl.addWidget(t_lbl)
-            bl.addWidget(v_lbl)
-            self.cards[key] = v_lbl
-            cards_grid.addWidget(box, idx // 3, idx % 3)
-        right_col.addLayout(cards_grid)
+        for index, (key, title) in enumerate([
+            ('lane', 'Active lane'), ('vel', 'Linear / angular velocity'), ('tof', 'ToF distance'),
+            ('ey', 'Lateral error / RMSE'), ('epsi', 'Heading error / confidence'), ('sw', 'Switches / minimum ToF'),
+        ]):
+            box = self._panel()
+            stack = QVBoxLayout(box)
+            stack.setContentsMargins(13, 8, 13, 9)
+            stack.setSpacing(4)
+            stack.addWidget(self._label(title))
+            self.cards[key] = self._label('—', 'metric')
+            stack.addWidget(self.cards[key])
+            grid.addWidget(box, index // 3, index % 3)
+            grid.setColumnStretch(index % 3, 1)
+        column.addWidget(self.telemetry)
 
-        # Middle visual area: 2D Track Canvas (Autonomy) <-> 2D Free-Space Wall Map (Manual Mode)
-        vis_row = QHBoxLayout()
-        self.gb_map = QGroupBox('Live 2D Track & EKF Trajectory (Zero-Load Local Render)')
+        views = QHBoxLayout()
+        views.setSpacing(10)
+        column.addLayout(views, 1)
+        self.gb_map = self._panel()
         ml = QVBoxLayout(self.gb_map)
-        ml.setContentsMargins(6, 6, 6, 6)
-        ml.setSpacing(4)
+        ml.setContentsMargins(6, 7, 6, 6)
+        ml.setSpacing(6)
+        self.track_bar = QWidget()
+        bar = QHBoxLayout(self.track_bar)
+        bar.setContentsMargins(7, 3, 7, 4)
+        bar.addWidget(self._label('TRACK VIEW', 'section'))
+        bar.addStretch()
+        for title, color in [('Follow', '#10b981'), ('Switch', '#f99847'), ('Settle', '#38bdf8'), ('Obstacle', '#f87171')]:
+            label = self._label(f'●  {title}')
+            label.setStyleSheet(f'color:{color};')
+            bar.addSpacing(6)
+            bar.addWidget(label)
+        ml.addWidget(self.track_bar)
 
         self.manual_map_bar = QWidget()
         mmb = QHBoxLayout(self.manual_map_bar)
-        mmb.setContentsMargins(2, 0, 2, 0)
-        mmb.setSpacing(6)
-        lbl_mm_hint = QLabel('🧭 Manual 2D Map · ToF walls drawn live (Drag: Pan · Scroll: Zoom · Dbl-Click: Fit)')
-        lbl_mm_hint.setStyleSheet('color:#7dd3fc; font-size:8pt;')
-        btn_fit_map = QPushButton('⌖ Auto-Fit')
-        btn_fit_map.setFocusPolicy(Qt.NoFocus)
-        btn_fit_map.setStyleSheet('padding:2px 8px; font-size:8pt;')
-        btn_fit_map.clicked.connect(lambda: self.manual_map_canvas.reset_view())
-        btn_clr_walls = QPushButton('🧹 Clear Walls')
-        btn_clr_walls.setFocusPolicy(Qt.NoFocus)
-        btn_clr_walls.setStyleSheet('padding:2px 8px; font-size:8pt;')
-        btn_clr_walls.clicked.connect(self._clear_manual_walls)
-        mmb.addWidget(lbl_mm_hint)
-        mmb.addStretch(1)
-        mmb.addWidget(btn_fit_map)
-        mmb.addWidget(btn_clr_walls)
-        self.manual_map_bar.setVisible(False)
+        mmb.setContentsMargins(7, 0, 2, 0)
+        mmb.addWidget(self._label('WALL MAP', 'section'))
+        mmb.addSpacing(8)
+        mmb.addWidget(self._label('Drag to pan  ·  Scroll to zoom'))
+        mmb.addStretch()
+        for title, action in [('Fit map', lambda: self.manual_map_canvas.reset_view()),
+                              ('Clear walls', self._clear_manual_walls)]:
+            button = QPushButton(title)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.clicked.connect(action)
+            mmb.addWidget(button)
+        self.manual_map_bar.hide()
         ml.addWidget(self.manual_map_bar)
-
         self.map_stack = QStackedWidget()
         self.track_canvas = TrackCanvas()
         self.manual_map_canvas = ManualMapCanvas()
         self.map_stack.addWidget(self.track_canvas)
         self.map_stack.addWidget(self.manual_map_canvas)
         ml.addWidget(self.map_stack, 1)
-        vis_row.addWidget(self.gb_map, 3)
+        views.addWidget(self.gb_map, 3)
 
-        self.gb_bev = QGroupBox('Live BEV Camera Preview')
-        bvl = QVBoxLayout(self.gb_bev)
-        bvl.setContentsMargins(6, 6, 6, 6)
-        self.lbl_video = QLabel('Waiting for BEV camera stream...')
+        self.gb_bev = self._panel()
+        camera = QVBoxLayout(self.gb_bev)
+        camera.addWidget(self._label('BEV CAMERA', 'section'))
+        self.lbl_video = self._label('Waiting for camera…')
         self.lbl_video.setAlignment(Qt.AlignCenter)
-        self.lbl_video.setMinimumSize(260, 180)
-        self.lbl_video.setStyleSheet('background:#070d19; border:1px solid #1e293b; border-radius:6px; color:#64748b;')
-        bvl.addWidget(self.lbl_video)
-        self.gb_bev.setVisible(False)
-        vis_row.addWidget(self.gb_bev, 2)
-        right_col.addLayout(vis_row, 2)
+        self.lbl_video.setWordWrap(True)
+        self.lbl_video.setMinimumSize(180, 140)
+        self.lbl_video.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.lbl_video.setStyleSheet('background:#070d19;')
+        camera.addWidget(self.lbl_video, 1)
+        self.gb_bev.hide()
+        views.addWidget(self.gb_bev, 2)
+        return monitor
 
-        # Competition Run Scorecard
-        gb_sc = QGroupBox('Competition Run Scorecard')
-        scl = QVBoxLayout(gb_sc)
-        scl.setContentsMargins(6, 6, 6, 6)
-        self.tbl_runs = QTableWidget(0, 10)
-        self.tbl_runs.setHorizontalHeaderLabels([
-            '#', 'Task', 'Mode', 'Start', 'Time [s]', 'End X', 'Sw', 'e_y RMSE', 'Max |e_y|', 'Result',
-        ])
-        self.tbl_runs.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.tbl_runs.verticalHeader().setVisible(False)
-        self.tbl_runs.setMaximumHeight(140)
-        scl.addWidget(self.tbl_runs)
-        sc_btns = QHBoxLayout()
-        btn_clr = QPushButton('Clear Scorecard')
-        btn_clr.clicked.connect(self._clear_scorecard)
-        sc_btns.addStretch(1)
-        sc_btns.addWidget(btn_clr)
-        scl.addLayout(sc_btns)
-        right_col.addWidget(gb_sc, 1)
-
-        ul.addLayout(right_col, 1)
-        body_split.addWidget(upper)
-
-        # ---- Bottom Console Log ----
-        gb_log = QGroupBox('Live Pi Console & Run Events')
-        ll = QVBoxLayout(gb_log)
-        ll.setContentsMargins(6, 6, 6, 6)
+    def _build_history(self) -> QTabWidget:
+        self.history = QTabWidget()
+        self.history.setMinimumHeight(114)
         self.txt_log = QPlainTextEdit()
         self.txt_log.setReadOnly(True)
         self.txt_log.setMaximumBlockCount(1500)
-        ll.addWidget(self.txt_log)
-        body_split.addWidget(gb_log)
-        body_split.setSizes([690, 145])
+        self.history.addTab(self.txt_log, 'Console')
+        self.tbl_runs = QTableWidget(0, 10)
+        self.tbl_runs.setHorizontalHeaderLabels([
+            '#', 'Task', 'Mode', 'Start', 'Time (s)', 'End X', 'Sw', 'RMSE', 'Max |e_y|', 'Result',
+        ])
+        header = self.tbl_runs.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setStretchLastSection(True)
+        self.tbl_runs.verticalHeader().hide()
+        self.tbl_runs.setShowGrid(False)
+        self.tbl_runs.setMinimumHeight(68)
+        self.tbl_runs.setAlternatingRowColors(True)
+        self.tbl_runs.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_runs.setSelectionBehavior(QTableWidget.SelectRows)
+        self.history.addTab(self.tbl_runs, 'Scorecard (0)')
+        clear = QPushButton('Clear scorecard')
+        clear.clicked.connect(self._clear_scorecard)
+        self.history.setCornerWidget(clear)
+        clear.hide()
+        self.history.currentChanged.connect(lambda index: clear.setVisible(index == 1))
+        return self.history
 
-        root.addWidget(body_split, 1)
-        self._append_log('[Ready] Competition Run & Monitor GUI active (BEST_EFFORT depth=1, zero /cmd_vel publisher, video OFF).')
+    def _on_page_changed(self, index: int) -> None:
+        # Never leave latched drive commands running behind another page.
+        if index == 0:
+            self.chk_arm_teleop.setChecked(False)
+        self._sync_map_view_mode(index == 1)
+        self._sync_controls()
+
+    def _zero_dds(self) -> bool:
+        return self.cmb_exec.currentIndex() == 0 and self.chk_zero_dds.isChecked()
+
+    def _sync_controls(self) -> None:
+        remote = self.cmb_exec.currentIndex() == 0
+        pending = self._pending_launch_after_preview
+        running = self._proc_kind == 'run'
+        idle = self._proc_kind == 'none' and not pending
+        self.cmb_exec.setEnabled(idle)
+        self.cmb_pi_host.setEnabled(idle)
+        self.txt_pi_ws.setEnabled(idle)
+        if not remote:
+            self.btn_tools.setChecked(False)
+        for widget in (self.cmb_pi_host, self.btn_ssh, self.btn_tools, self.chk_zero_dds):
+            widget.setVisible(remote)
+        self.controls.setTabEnabled(1, not running and self._proc_kind != 'preview' and not pending)
+        for widget in (*self.preset_buttons.values(), self.cmb_task, self.cmb_mode, self.cmb_lane,
+                       self.spn_v_cruise, self.spn_v_switch, self.spn_dist, self.spn_det, self.spn_clr,
+                       self.chk_zero_dds, self.chk_record_csv):
+            widget.setEnabled(not running and not pending)
+        self.chk_live_video.setEnabled(not pending and not (running and self._zero_dds()))
+        self.btn_go.setEnabled(not running and not pending)
+        self.btn_stop.setEnabled(not idle)
+        self.btn_stop.setText('Cancel' if pending else '■   Stop')
+        self.btn_preview.setEnabled(not running and not pending and self._proc_kind != 'bridge')
+        self.btn_bridge.setEnabled(idle or (self._proc_kind == 'bridge' and not pending))
+        self.telemetry_hint.setText(
+            'SSH updates only. CSV has limited sensor data.'
+            if self._zero_dds() else 'Live telemetry uses DDS.'
+        )
+
+    def _sync_preset(self) -> None:
+        mode = self.cmb_mode.currentText()
+        values = (self.cmb_task.currentIndex(), mode, self.spn_dist.value(),
+                  self.cmb_lane.currentData(), self.spn_det.value(), self.spn_clr.value())
+        speeds = (self.spn_v_cruise.value(), self.spn_v_switch.value())
+        for preset, button in self.preset_buttons.items():
+            button.setChecked(values == preset and speeds == self._PROFILE_SPEEDS[mode])
 
     # ------------------------------------------------------------------
     # Presets & Controls
@@ -2543,16 +2710,16 @@ class RunMonitorWindow(QMainWindow):
     def _apply_preset(
         self, task_idx: int, mode: str, dist_m: float, lane_val: int, det_m: float, clr_m: float
     ) -> None:
-        self.cmb_task.blockSignals(True)
         self.cmb_task.setCurrentIndex(task_idx)
-        self.cmb_task.blockSignals(False)
         self.cmb_mode.setCurrentText(mode)
+        self._on_mode_changed(mode)
         self.spn_dist.setValue(dist_m)
         li = self.cmb_lane.findData(lane_val)
         if li >= 0:
             self.cmb_lane.setCurrentIndex(li)
         self.spn_det.setValue(det_m)
         self.spn_clr.setValue(clr_m)
+        self._sync_preset()
         self._append_log(
             f'[Preset] Task {task_idx + 1} | mode={mode} | dist={dist_m:.2f}m | '
             f'lane={lane_val} | ToF={det_m:.2f}/{clr_m:.2f}m'
@@ -2561,13 +2728,12 @@ class RunMonitorWindow(QMainWindow):
     def _pi_host(self) -> str:
         return self.cmb_pi_host.currentText().strip()
 
+    _PROFILE_SPEEDS = {'fast': (0.80, 0.65), 'safe': (0.55, 0.36)}
+
     def _on_mode_changed(self, mode: str) -> None:
-        if mode == 'fast':
-            self.spn_v_cruise.setValue(0.80)
-            self.spn_v_switch.setValue(0.65)
-        else:
-            self.spn_v_cruise.setValue(0.55)
-            self.spn_v_switch.setValue(0.36)
+        cruise, switch = self._PROFILE_SPEEDS[mode]
+        self.spn_v_cruise.setValue(cruise)
+        self.spn_v_switch.setValue(switch)
 
     def _on_task_changed(self, idx: int) -> None:
         self.ros_node.set_two_lanes(idx == 1)
@@ -2599,9 +2765,8 @@ class RunMonitorWindow(QMainWindow):
             self.ros_node.publish_estop(False)
             self._append_log('[Manual] ARMED (/cmd_vel active — use D-pad or W/A/S/D keys; SPACE = E-STOP).')
         else:
+            self._held_drive_keys.clear()
             self._append_log('[Manual] DISARMED (/cmd_vel publisher destroyed — zero conflict with autonomy).')
-        bridge_alive = self._proc_kind == 'bridge' and self.active_proc is not None and self.active_proc.poll() is None
-        self._sync_map_view_mode(armed or bridge_alive)
 
     def _teleop_press(self, v_sign: float, w_sign: float) -> None:
         if not self.chk_arm_teleop.isChecked():
@@ -2613,7 +2778,20 @@ class RunMonitorWindow(QMainWindow):
             self.ros_node.set_teleop_cmd(0.0, 0.0)
 
     def _teleop_stop(self) -> None:
+        self._held_drive_keys.clear()
         self.ros_node.set_teleop_cmd(0.0, 0.0)
+
+    def _apply_held_drive_keys(self) -> None:
+        if not self.chk_arm_teleop.isChecked():
+            return
+        keys = self._held_drive_keys
+        v_sign = (1.0 if (Qt.Key_W in keys or Qt.Key_Up in keys) else 0.0) - (
+            1.0 if (Qt.Key_S in keys or Qt.Key_Down in keys) else 0.0
+        )
+        w_sign = (1.0 if (Qt.Key_A in keys or Qt.Key_Left in keys) else 0.0) - (
+            1.0 if (Qt.Key_D in keys or Qt.Key_Right in keys) else 0.0
+        )
+        self._teleop_press(v_sign, w_sign)
 
     def _start_goto_pose(self) -> None:
         if not self.chk_arm_teleop.isChecked():
@@ -2652,11 +2830,11 @@ class RunMonitorWindow(QMainWindow):
         self.ros_node.set_manual_mode(is_manual)
         self.map_stack.setCurrentIndex(1 if is_manual else 0)
         self.manual_map_bar.setVisible(is_manual)
+        self.track_bar.setVisible(not is_manual)
+        self.race_summary.setVisible(not is_manual)
+        self.telemetry.setVisible(not is_manual)
         if is_manual:
-            self.gb_map.setTitle('Live 2D Free-Space Map · ToF Wall Scanner (Manual Mode)')
             self.manual_map_canvas.reset_view()
-        else:
-            self.gb_map.setTitle('Live 2D Track & EKF Trajectory (Zero-Load Local Render)')
 
     def _return_to_origin(self) -> None:
         if not self.chk_arm_teleop.isChecked():
@@ -2678,38 +2856,76 @@ class RunMonitorWindow(QMainWindow):
         self.ros_node.cancel_goto_pose('Cancelled')
         self._append_log('[Go-To] Cancelled (robot stopped).')
 
-    def keyPressEvent(self, event) -> None:
-        if event.isAutoRepeat() or not self.chk_arm_teleop.isChecked():
-            super().keyPressEvent(event)
-            return
-        if isinstance(self.focusWidget(), (QLineEdit, QDoubleSpinBox)):
-            super().keyPressEvent(event)
-            return
-        k = event.key()
-        if k in (Qt.Key_W, Qt.Key_Up):
-            self._teleop_press(+1.0, 0.0)
-        elif k in (Qt.Key_S, Qt.Key_Down):
-            self._teleop_press(-1.0, 0.0)
-        elif k in (Qt.Key_A, Qt.Key_Left):
-            self._teleop_press(0.0, +1.0)
-        elif k in (Qt.Key_D, Qt.Key_Right):
-            self._teleop_press(0.0, -1.0)
-        elif k == Qt.Key_X:
-            self._teleop_stop()
-        else:
-            super().keyPressEvent(event)
+    @staticmethod
+    def _is_spinbox_widget(widget: Optional[QWidget]) -> bool:
+        return isinstance(widget, QDoubleSpinBox) or (
+            isinstance(widget, QLineEdit) and isinstance(widget.parent(), QDoubleSpinBox)
+        )
 
-    def keyReleaseEvent(self, event) -> None:
-        if event.isAutoRepeat() or not self.chk_arm_teleop.isChecked():
-            super().keyReleaseEvent(event)
-            return
-        if event.key() in (Qt.Key_W, Qt.Key_S, Qt.Key_A, Qt.Key_D, Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right):
-            self._teleop_release()
-        else:
-            super().keyReleaseEvent(event)
+    @staticmethod
+    def _is_plain_text_editor(widget: Optional[QWidget]) -> bool:
+        return isinstance(widget, QLineEdit) and not isinstance(widget.parent(), QDoubleSpinBox)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self and event.type() == QEvent.WindowDeactivate:
+            if self._held_drive_keys:
+                self._held_drive_keys.clear()
+                self._teleop_release()
+            return super().eventFilter(obj, event)
+
+        # Intercept safety and manual-drive keys before child widgets (scroll areas, tabs, buttons,
+        # or numeric spinboxes) swallow them or move focus unexpectedly.
+        if (event.type() in (QEvent.KeyPress, QEvent.KeyRelease)
+                and isinstance(obj, QWidget) and (obj is self or self.isAncestorOf(obj))):
+            is_press = event.type() == QEvent.KeyPress
+            fresh_press = is_press and not event.isAutoRepeat()
+            k = event.key()
+            if k == Qt.Key_Space:
+                if fresh_press:
+                    self._held_drive_keys.clear()
+                    self.trigger_estop()
+                return True
+            if (k == Qt.Key_X and self.chk_arm_teleop.isChecked()
+                    and event.modifiers() == Qt.NoModifier):
+                if fresh_press:
+                    self._teleop_stop()
+                return True
+
+            focus = self.focusWidget()
+            if (is_press and k in (Qt.Key_Return, Qt.Key_Enter)
+                    and focus in (self.spn_man_v, self.spn_man_w, self.spn_man_v.lineEdit(), self.spn_man_w.lineEdit())):
+                spin = focus.parent() if isinstance(focus, QLineEdit) else focus
+                if isinstance(spin, QDoubleSpinBox):
+                    spin.interpretText()
+                    spin.clearFocus()
+                return True
+
+            if self.chk_arm_teleop.isChecked() and event.modifiers() == Qt.NoModifier:
+                wasd = k in (Qt.Key_W, Qt.Key_S, Qt.Key_A, Qt.Key_D)
+                arrows = k in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right)
+                if not is_press and k in self._held_drive_keys:
+                    if event.isAutoRepeat():
+                        return True
+                    self._held_drive_keys.discard(k)
+                    if self._held_drive_keys:
+                        self._apply_held_drive_keys()
+                    else:
+                        self._teleop_release()
+                    return True
+                allow_drive = (wasd and not self._is_plain_text_editor(focus)) or (
+                    arrows and not self._is_plain_text_editor(focus) and not self._is_spinbox_widget(focus)
+                )
+                if allow_drive:
+                    if event.isAutoRepeat():
+                        return True
+                    if is_press:
+                        self._held_drive_keys.add(k)
+                        self._apply_held_drive_keys()
+                    return True
+        return super().eventFilter(obj, event)
 
     def toggle_bridge_only(self) -> None:
-        if self.active_proc is not None and self.active_proc.poll() is None:
+        if self.active_proc is not None:
             if self._proc_kind == 'bridge':
                 self.stop_active_process()
                 return
@@ -2774,8 +2990,8 @@ class RunMonitorWindow(QMainWindow):
             return
 
         self._proc_kind = 'bridge'
-        self._sync_map_view_mode(True)
-        self.btn_bridge.setText('■  Stop ESP32 Bridge')
+        self._sync_controls()
+        self.btn_bridge.setText('■   Stop manual bridge')
         self.btn_bridge.setObjectName('btnPreviewActive')
         self.btn_bridge.style().unpolish(self.btn_bridge)
         self.btn_bridge.style().polish(self.btn_bridge)
@@ -2791,6 +3007,8 @@ class RunMonitorWindow(QMainWindow):
                 self.gb_bev.setVisible(False)
             self._append_log('[Mode] Race Mode (Zero Wi-Fi DDS) enabled -> disabled live camera stream during motion.')
 
+        self._sync_controls()
+
     def _on_live_video_toggled(self, checked: bool) -> None:
         if checked and self.chk_zero_dds.isChecked():
             self.chk_zero_dds.blockSignals(True)
@@ -2798,17 +3016,13 @@ class RunMonitorWindow(QMainWindow):
             self.chk_zero_dds.blockSignals(False)
             self._append_log('[Mode] Live BEV Camera during motion enabled -> switched to BEST_EFFORT DDS mode.')
         if self._proc_kind == 'run':
-            if checked:
-                self.gb_bev.setVisible(True)
-                self.lbl_video.setText('Waiting for live BEV camera stream...')
-                self.ros_node.set_video_enabled(True)
-            else:
-                self.ros_node.set_video_enabled(False)
-                self.lbl_video.setPixmap(QPixmap())
-                self.gb_bev.setVisible(False)
+            self.ros_node.set_video_enabled(checked)
+            self.lbl_video.setText('Waiting for camera…')
+            self.gb_bev.setVisible(checked)
+        self._sync_controls()
 
     def toggle_camera_preview(self) -> None:
-        if self.active_proc is not None and self.active_proc.poll() is None:
+        if self.active_proc is not None:
             if self._proc_kind == 'preview':
                 self._stop_preview_and_cleanup()
                 return
@@ -2886,7 +3100,8 @@ class RunMonitorWindow(QMainWindow):
             return
 
         self._proc_kind = 'preview'
-        self.btn_preview.setText('■  Stop Camera Preview')
+        self._sync_controls()
+        self.btn_preview.setText('■   Stop preview')
         self.btn_preview.setObjectName('btnPreviewActive')
         self.btn_preview.style().unpolish(self.btn_preview)
         self.btn_preview.style().polish(self.btn_preview)
@@ -2894,12 +3109,16 @@ class RunMonitorWindow(QMainWindow):
 
     def _stop_preview_and_cleanup(self, launch_after: bool = False) -> None:
         self._pending_launch_after_preview = launch_after
+        self._sync_controls()
         self.ros_node.set_video_enabled(False)
         self.lbl_video.setPixmap(QPixmap())
         self.gb_bev.setVisible(False)
         proc = self.active_proc
         if proc is not None and proc.poll() is None:
-            self._append_log('[Preview] Stopping Pre-Run Camera Preview and releasing CSI camera...')
+            self._append_log('[Run] Stopping preview or bridge and releasing hardware…')
+            kill_cmd = _REMOTE_PREVIEW_KILL_CMD if self._proc_kind == 'preview' else _REMOTE_KILL_CMD
+            host = self._pi_host() if self.cmb_exec.currentIndex() == 0 else None
+
             def _kill():
                 try:
                     os.killpg(os.getpgid(proc.pid), signal.SIGINT)
@@ -2909,9 +3128,7 @@ class RunMonitorWindow(QMainWindow):
                         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
                     except Exception:
                         pass
-                if self.cmb_exec.currentIndex() == 0:
-                    host = self._pi_host()
-                    kill_cmd = _REMOTE_PREVIEW_KILL_CMD if self._proc_kind == 'preview' else _REMOTE_KILL_CMD
+                if host:
                     subprocess.run(
                         ['ssh', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes', host, kill_cmd],
                         capture_output=True, text=True,
@@ -2919,9 +3136,10 @@ class RunMonitorWindow(QMainWindow):
             threading.Thread(target=_kill, daemon=True).start()
 
     def trigger_estop(self) -> None:
+        self._cancel_pending_launch()
         self.ros_node.publish_estop(True)
-        self._append_log('[E-STOP] LATCHED TRUE -> /estop=true sent!')
-        if self.cmb_exec.currentIndex() == 0 and self.chk_zero_dds.isChecked():
+        self._append_log('[E-STOP] Stop requested. Any pending launch has been cancelled.')
+        if self._zero_dds():
             host = self._pi_host()
             def _remote_estop():
                 sh = (
@@ -2940,11 +3158,13 @@ class RunMonitorWindow(QMainWindow):
     def _clear_scorecard(self) -> None:
         self.tbl_runs.setRowCount(0)
         self._run_counter = 0
+        self.history.setTabText(1, 'Scorecard (0)')
 
     # ------------------------------------------------------------------
     # Remote Pi Execution & Safety Teardown
     # ------------------------------------------------------------------
     def test_ssh_connection(self) -> None:
+        self.history.setCurrentIndex(0)
         host = self._pi_host()
         self._append_log(f'[SSH] Testing {host}...')
         def _t():
@@ -2960,6 +3180,7 @@ class RunMonitorWindow(QMainWindow):
         threading.Thread(target=_t, daemon=True).start()
 
     def kill_remote_ros(self) -> None:
+        self._cancel_pending_launch()
         self.ros_node.publish_estop(True)
         host = self._pi_host()
         self._append_log(f'[Pi] Sending clean SIGINT + SIGKILL fallback to any ROS 2 nodes on {host}...')
@@ -2974,10 +3195,10 @@ class RunMonitorWindow(QMainWindow):
         if self.chk_arm_teleop.isChecked():
             self.chk_arm_teleop.setChecked(False)
 
-        if self.active_proc is not None and self.active_proc.poll() is None:
+        if self.active_proc is not None:
+            # Let the queued completion signal finish cleanup before reusing active_proc.
             if self._proc_kind in ('preview', 'bridge'):
                 self._append_log(f'[Run] Stopping active {self._proc_kind} first, then auto-launching race...')
-                self.btn_go.setEnabled(False)
                 self._stop_preview_and_cleanup(launch_after=True)
                 return
             self._append_log('[Run] A run is already active — press STOP RUN first.')
@@ -2986,7 +3207,7 @@ class RunMonitorWindow(QMainWindow):
         self.ros_node.set_two_lanes(self.cmb_task.currentIndex() == 1)
 
         # Live BEV video during motion ONLY if user explicitly checked it (and not in Zero Wi-Fi DDS mode)
-        want_live_vid = self.chk_live_video.isChecked() and not self.chk_zero_dds.isChecked()
+        want_live_vid = self.chk_live_video.isChecked() and not self._zero_dds()
         if want_live_vid:
             self.gb_bev.setVisible(True)
             self.lbl_video.setPixmap(QPixmap())
@@ -3024,7 +3245,7 @@ class RunMonitorWindow(QMainWindow):
         )
 
         is_remote = self.cmb_exec.currentIndex() == 0
-        zero_dds = is_remote and self.chk_zero_dds.isChecked()
+        zero_dds = self._zero_dds()
         if is_remote:
             host = self._pi_host()
             ws = self.txt_pi_ws.text().strip()
@@ -3060,22 +3281,23 @@ class RunMonitorWindow(QMainWindow):
                 text=True, bufsize=1, preexec_fn=os.setsid,
             )
         except Exception as exc:
+            self.ros_node.set_video_enabled(False)
+            self.ros_node.set_csv_recording(False)
+            self.gb_bev.hide()
             self._append_log(f'[ERROR] Launch failed: {exc}')
             self.active_proc = None
             return
 
         self._proc_kind = 'run'
-        self.btn_go.setEnabled(False)
-        self.btn_preview.setEnabled(False)
-        self.btn_bridge.setEnabled(False)
-        threading.Thread(target=self._stream_proc, args=(self.active_proc,), daemon=True).start()
+        self._sync_controls()
+        threading.Thread(target=self._stream_proc, args=(self.active_proc, zero_dds), daemon=True).start()
 
-    def _stream_proc(self, proc: subprocess.Popen) -> None:
+    def _stream_proc(self, proc: subprocess.Popen, parse_console: bool = False) -> None:
         if proc.stdout is not None:
             for line in proc.stdout:
                 txt = line.rstrip('\r\n')
                 if txt:
-                    if self._proc_kind == 'run' and self.chk_zero_dds.isChecked():
+                    if parse_console:
                         self.ros_node.apply_console_event(txt)
                     self.log_signal.emit(txt)
         rc = proc.wait()
@@ -3085,26 +3307,25 @@ class RunMonitorWindow(QMainWindow):
         was_kind = self._proc_kind
         self.active_proc = None
         self._proc_kind = 'none'
-        self.btn_go.setEnabled(True)
-        self.btn_preview.setEnabled(True)
-        self.btn_bridge.setEnabled(True)
-        self.btn_preview.setText('📷  Pre-Run Camera Check (Motors OFF)')
+        if was_kind == 'bridge':
+            self.chk_arm_teleop.setChecked(False)
+        self._sync_controls()
+        self.ros_node.set_video_enabled(False)
+        self.gb_bev.hide()
+        self.btn_preview.setText('Camera check  ·  Motors off')
         self.btn_preview.setObjectName('btnPreview')
         self.btn_preview.style().unpolish(self.btn_preview)
         self.btn_preview.style().polish(self.btn_preview)
-        self.btn_bridge.setText('🔌  Start Manual Bridge (ESP32 + EKF + ToF)')
+        self.btn_bridge.setText('Start manual bridge')
         self.btn_bridge.setObjectName('btnPreview')
         self.btn_bridge.style().unpolish(self.btn_bridge)
         self.btn_bridge.style().polish(self.btn_bridge)
 
         if was_kind in ('preview', 'bridge'):
-            self.ros_node.set_video_enabled(False)
-            self.gb_bev.setVisible(False)
             self._append_log(f'[{was_kind.title()}] Stopped (code={rc}).')
             if self._pending_launch_after_preview:
-                self._pending_launch_after_preview = False
                 self._append_log('[Run] Waiting 1.2 s for hardware release before starting race...')
-                QTimer.singleShot(1200, self.launch_run)
+                self._launch_timer.start(1200)
             return
 
         saved = self.ros_node.flush_csv()
@@ -3112,8 +3333,21 @@ class RunMonitorWindow(QMainWindow):
             self._append_log(f'[CSV] Telemetry saved -> {saved}')
         self._append_log(f'[Run] Process exited (code={rc}).')
 
-    def stop_active_process(self, sync: bool = False) -> None:
+    def _launch_pending_run(self) -> None:
+        if self._pending_launch_after_preview:
+            self._pending_launch_after_preview = False
+            self.launch_run()
+            self._sync_controls()
+
+    def _cancel_pending_launch(self) -> None:
+        if not self._pending_launch_after_preview:
+            return
+        self._launch_timer.stop()
         self._pending_launch_after_preview = False
+        self._sync_controls()
+
+    def stop_active_process(self, sync: bool = False) -> None:
+        self._cancel_pending_launch()
         self.ros_node.publish_estop(True)
         self.ros_node.set_video_enabled(False)
         self.gb_bev.setVisible(False)
@@ -3123,6 +3357,8 @@ class RunMonitorWindow(QMainWindow):
         proc = self.active_proc
         if proc is not None and proc.poll() is None:
             self._append_log('[Run] Stopping active process (SIGINT + remote cleanup)...')
+            host = self._pi_host() if self.cmb_exec.currentIndex() == 0 else None
+
             def _kill():
                 try:
                     os.killpg(os.getpgid(proc.pid), signal.SIGINT)
@@ -3132,8 +3368,7 @@ class RunMonitorWindow(QMainWindow):
                         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
                     except Exception:
                         pass
-                if self.cmb_exec.currentIndex() == 0:
-                    host = self._pi_host()
+                if host:
                     subprocess.run(
                         ['ssh', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes', host, _REMOTE_KILL_CMD],
                         capture_output=True, text=True,
@@ -3152,25 +3387,40 @@ class RunMonitorWindow(QMainWindow):
             return
         self._last_ui_styles[key] = (text, style)
         lbl.setText(text)
-        lbl.setStyleSheet(style)
+        if prev is None or prev[1] != style:
+            lbl.setStyleSheet(style)
 
     # ------------------------------------------------------------------
     # Live UI Refresh (~15 Hz)
     # ------------------------------------------------------------------
+    def _display_lane_y(self, snapshot: dict) -> float:
+        if snapshot['state'] != 'IDLE' or snapshot['connected'] or snapshot['trail']:
+            return snapshot['plot_y']
+        if self.cmb_task.currentIndex() == 0:
+            return 0.0
+        return 0.20 if self.cmb_lane.currentData() == -1 else -0.20
+
     def _refresh_ui(self) -> None:
         s = self.ros_node.snapshot()
 
         proc_alive = self.active_proc is not None and self.active_proc.poll() is None
-        if self._proc_kind == 'preview' and proc_alive:
-            self._set_styled_label('conn', self.lbl_conn, '● PREVIEW LIVE (Motors OFF)', 'color:#38bdf8; font-weight:bold; padding:0 8px;')
+        if s['estop_latched']:
+            status, color = 'E-STOP', '#ff8696'
+        elif self._pending_launch_after_preview:
+            status, color = 'Pending', '#fbbf24'
+        elif self._proc_kind == 'preview' and proc_alive:
+            status, color = 'Preview', '#38bdf8'
         elif self._proc_kind == 'bridge' and proc_alive:
-            self._set_styled_label('conn', self.lbl_conn, '● MANUAL BRIDGE LIVE', 'color:#fbbf24; font-weight:bold; padding:0 8px;')
-        elif self._proc_kind == 'run' and proc_alive and self.chk_zero_dds.isChecked():
-            self._set_styled_label('conn', self.lbl_conn, '● RACE LIVE (Zero Wi-Fi DDS)', 'color:#22c55e; font-weight:bold; padding:0 8px;')
+            status, color = 'Bridge', '#fbbf24'
+        elif self._proc_kind == 'run' and proc_alive and self._zero_dds():
+            status, color = 'SSH run', '#51dfaf'
+        elif self._proc_kind == 'run' and proc_alive and not s['connected']:
+            status, color = 'No DDS', '#fbbf24'
         elif s['connected']:
-            self._set_styled_label('conn', self.lbl_conn, '● ROS 2 LIVE (DDS)', 'color:#22c55e; font-weight:bold; padding:0 8px;')
+            status, color = 'DDS', '#51dfaf'
         else:
-            self._set_styled_label('conn', self.lbl_conn, '● IDLE (No Active Run)', 'color:#94a3b8; font-weight:bold; padding:0 8px;')
+            status, color = 'Idle', '#a3b5ca'
+        self._set_styled_label('conn', self.lbl_conn, f'●  {status}', f'color:{color}; font-weight:bold;')
 
         # Teleop subscriber badge
         if self.chk_arm_teleop.isChecked():
@@ -3184,24 +3434,13 @@ class RunMonitorWindow(QMainWindow):
 
         # FSM Banner
         st = s['state']
-        fsm_styles = {
-            'WAIT_SENSORS': ('#1e293b', '#60a5fa', '#dbeafe'),
-            'LANE_FOLLOW': ('#065f46', '#10b981', '#ecfdf5'),
-            'SWITCH_INITIATE': ('#78350f', '#f59e0b', '#fffbeb'),
-            'SWITCH_TRANSITION': ('#9a3412', '#f97316', '#fff7ed'),
-            'LANE_SETTLE': ('#075985', '#38bdf8', '#f0f9ff'),
-            'FINISH_COAST': ('#312e81', '#818cf8', '#eef2ff'),
-            'FINISHED': ('#14532d', '#22c55e', '#dcfce7'),
-            'SAFE_STOP': ('#7f1d1d', '#f87171', '#fef2f2'),
-            'EMERGENCY_STOP': ('#991b1b', '#ef4444', '#ffffff'),
-        }
-        bg, bd, fg = fsm_styles.get(st, ('#1e293b', '#475569', '#e2e8f0'))
-        self._set_styled_label(
-            'fsm',
-            self.lbl_fsm,
-            f'FSM STATE: {st}',
-            f'background:{bg}; color:{fg}; border:2px solid {bd}; border-radius:8px; font-size:14pt; font-weight:bold;',
-        )
+        color = {
+            'WAIT_SENSORS': '#7cc9fa', 'LANE_FOLLOW': '#51dfaf', 'LANE_SETTLE': '#65deff',
+            'SWITCH_INITIATE': '#fbbf24', 'SWITCH_TRANSITION': '#fbbf24',
+            'FINISH_COAST': '#a6a2ff', 'FINISHED': '#51dfaf',
+            'SAFE_STOP': '#ff8696', 'EMERGENCY_STOP': '#ff8696',
+        }.get(st, '#e4edf7')
+        self._set_styled_label('fsm', self.lbl_fsm, st.replace('_', ' ').title(), f'color:{color};')
         self.lbl_timer.setText(f"{s['run_time']:05.2f} s")
 
         # Progress bar (uses corridor-anchored track progress plot_x)
@@ -3213,7 +3452,8 @@ class RunMonitorWindow(QMainWindow):
         cur_cm = max(0, min(max_cm, int(round(disp_x * 100.0))))
         pct = 100.0 * cur_cm / max(1, max_cm)
         self.prog_track.setValue(cur_cm)
-        self.prog_track.setFormat(f"Track Progress: {disp_x:.2f} m / {target_m:.2f} m ({pct:.1f}%)")
+        self.lbl_progress.setText(f'{disp_x:.2f} / {target_m:.2f} m')
+        self.lbl_percent.setText(f'{pct:.1f}%')
 
         # Metric Cards
         al = s['active_lane']
@@ -3225,32 +3465,42 @@ class RunMonitorWindow(QMainWindow):
         else:
             det_str = 'R(+1)' if dl == 1 else ('L(-1)' if dl == -1 else 'scanning...')
             lane_str = f'AUTO → {det_str}'
+        if st == 'IDLE' and not s['connected']:
+            lane_str = {0: 'Auto', 1: 'Right (+1)', -1: 'Left (−1)'}[self.cmb_lane.currentData()]
         self.cards['lane'].setText(lane_str)
-        self.cards['vel'].setText(f"{s['ekf_v']:.2f} m/s | {s['ekf_w']:+.2f} r/s")
-        self.cards['ey'].setText(f"{s['e_y']*100:+.1f} cm (RMSE {s['ey_rmse']*100:.2f})")
-        self.cards['epsi'].setText(f"{math.degrees(s['e_psi']):+.1f}° | {s['conf']*100:.0f}%")
+        self.cards['vel'].setText(f"{s['ekf_v']:.2f} m/s  {s['ekf_w']:+.2f} rad/s")
+        self.cards['ey'].setText(f"{s['e_y']*100:+.1f} / {s['ey_rmse']*100:.2f} cm")
+        self.cards['epsi'].setText(f"{math.degrees(s['e_psi']):+.1f}°  /  {s['conf']*100:.0f}%")
 
         # Display spike-rejected obstacle_node distance when active (eliminates raw VL53L0X jitter);
         # fall back to 7-sample median of /tof/range if obstacle_node is not running.
         tof_disp = s['obs_dist_m'] if s['obs_active'] else s['tof_med_m']
         if math.isfinite(tof_disp) and (tof_disp < 1.19 or s['obs_detected']):
-            obs_tag = ' [OBS!]' if s['obs_detected'] else ''
-            self.cards['tof'].setText(f"{tof_disp:.2f} m{obs_tag}")
+            distance = f'{tof_disp:.2f} m' + (' · Obstacle' if s['obs_detected'] else '')
         elif math.isfinite(tof_disp) or math.isinf(tof_disp):
-            self.cards['tof'].setText('Clear (>1.2m)')
+            distance = 'Clear (>1.2 m)'
         else:
-            self.cards['tof'].setText('-- m')
+            distance = '—'
+        self._set_styled_label('tof', self.cards['tof'], distance, 'color:#ff8696;' if s['obs_detected'] else '')
 
         min_tof_s = f"{s['min_tof_switch']:.2f} m" if math.isfinite(s['min_tof_switch']) else '-- m'
-        self.cards['sw'].setText(f"{s['switch_count']} | min {min_tof_s}")
+        self.cards['sw'].setText(f"{s['switch_count']}  /  {min_tof_s}")
 
         # Live approaching obstacle marker when ToF currently sees an obstacle
         live_obs = None
         if s['obs_detected'] and math.isfinite(s['obs_dist_m']) and 0.05 < s['obs_dist_m'] < 1.8:
             live_obs = (s['plot_x'] + s['obs_dist_m'], s['plot_y'])
 
-        self.lbl_goto_status.setText(f"Go-To: {s['goto_status']}")
+        if s['goto_active']:
+            limit = s['goto_wmax']
+            request = f'Limit {limit:.2f}' if limit is not None else 'Limit unconfirmed'
+        else:
+            request = f"Cmd {s['teleop_w']:+.2f}"
         src_tag = 'EKF' if s['ekf_active'] else 'ENC'
+        measured = f"{src_tag} {s['ekf_w']:+.2f}" if s['odom_fresh'] else 'No odometry'
+        self.lbl_turn_rate.setText(f'{request} rad/s   ·   {measured}' + (' rad/s' if s['odom_fresh'] else ''))
+
+        self.lbl_goto_status.setText(f"Go-To: {s['goto_status']}")
         self.lbl_man_pose.setText(
             f"Pose [{src_tag}]: X={s['man_x']:+.2f}m  Y={s['man_y']:+.2f}m  θ={math.degrees(s['man_yaw']):+.0f}°"
         )
@@ -3262,10 +3512,7 @@ class RunMonitorWindow(QMainWindow):
             self._set_styled_label('tofg', self.lbl_tof_guard, 'ARMED', 'color:#22c55e; font-size:8.5pt; font-weight:bold;')
 
         # Switch 2D visualization between Lanes Track Map (Autonomy) and Free-Space ToF Wall Map (Manual)
-        is_manual_mode = (self._proc_kind == 'bridge' and proc_alive) or self.chk_arm_teleop.isChecked()
-        self._sync_map_view_mode(is_manual_mode)
-
-        if is_manual_mode:
+        if self._manual_map_active:
             self.manual_map_canvas.update_state(
                 x=s['man_x'],
                 y=s['man_y'],
@@ -3289,7 +3536,7 @@ class RunMonitorWindow(QMainWindow):
                 two_lanes=(self.cmb_task.currentIndex() == 1),
                 start_lane=s['start_lane'] if s['start_lane'] in (-1, 1) else (al if al in (-1, 1) else 1),
                 x=s['plot_x'],
-                y=s['plot_y'],
+                y=self._display_lane_y(s),
                 yaw=s['plot_yaw'],
                 trail=s['trail'],
                 obs_markers=s['obs_markers'],
@@ -3335,6 +3582,8 @@ class RunMonitorWindow(QMainWindow):
                 if ci == 9:
                     it.setForeground(QColor('#22c55e') if verdict == 'PASS' else QColor('#ef4444'))
                 self.tbl_runs.setItem(row, ci, it)
+            self.history.setTabText(1, f'Scorecard ({self._run_counter})')
+            self.tbl_runs.scrollToBottom()
             saved = self.ros_node.flush_csv()
             if saved:
                 self._append_log(f'[CSV] Run #{self._run_counter} telemetry saved -> {saved}')
@@ -3370,6 +3619,7 @@ def main(args=None) -> None:
     t.start()
 
     app = QApplication(sys.argv)
+    app.setStyle('Fusion')
     win = RunMonitorWindow(ros_node)
     win.show()
 

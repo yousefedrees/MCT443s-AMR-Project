@@ -33,6 +33,19 @@ from sensor_msgs.msg import Range
 from std_msgs.msg import Bool, String
 
 
+MIN_TURN_RADPS = 0.15
+MIN_GOTO_TURN_RADPS = 0.35
+MAX_TURN_RADPS = 1.80
+
+
+def clamp_turn_rate(rate: float) -> float:
+    return max(MIN_TURN_RADPS, min(MAX_TURN_RADPS, float(rate)))
+
+
+def clamp_goto_turn_rate(rate: float) -> float:
+    return max(MIN_GOTO_TURN_RADPS, min(MAX_TURN_RADPS, float(rate)))
+
+
 def _wrap_angle(angle: float) -> float:
     return math.atan2(math.sin(angle), math.cos(angle))
 
@@ -212,7 +225,7 @@ class GoToPoseController:
         self.plot_goal = (pgx, pgy, pgyaw)
         self.match_theta = bool(match_theta)
         self.v_max = max(0.12, min(0.74, float(v_max)))
-        self.w_max = max(0.35, min(1.80, float(w_max)))
+        self.w_max = clamp_goto_turn_rate(w_max)
         self.start_t = now
         self.last_step_t = now
         self.timeout_s = max(25.0, (dist / max(0.15, self.v_max)) * 2.5 + 15.0)
@@ -351,6 +364,7 @@ class GoToPoseNode(Node):
     def __init__(self, oneshot_cfg: Optional[dict] = None) -> None:
         super().__init__('goto_pose_node')
         self.ctrl = GoToPoseController()
+        self._goal_id = None
         self.oneshot_cfg = oneshot_cfg
         self._oneshot_started = False
         self._oneshot_done = False
@@ -432,6 +446,15 @@ class GoToPoseNode(Node):
             self._publish_status()
             return
 
+        if cmd == 'set_turn_limit':
+            # A delayed edit must never affect a subsequent goal or a CLI run.
+            if self.ctrl.active and self._goal_id and data.get('goal_id') == self._goal_id:
+                rate = data.get('w_max')
+                if isinstance(rate, (int, float)) and math.isfinite(rate):
+                    self.ctrl.w_max = clamp_goto_turn_rate(rate)
+                    self._publish_status()
+            return
+
         if cmd == 'set_tof_guard':
             self.ctrl.set_tof_guard(bool(data.get('enabled', True)), float(data.get('dist_m', 0.35)))
             self._publish_status()
@@ -463,6 +486,8 @@ class GoToPoseNode(Node):
                 w_max=float(data.get('w_max', 0.90)),
                 now=now,
             )
+            if ok:
+                self._goal_id = data.get('goal_id')
             self._last_log_t = now
             self.get_logger().info(f'[goto_pose] {"START" if ok else "REJECT"}: {text}')
             self._publish_status()
@@ -473,6 +498,7 @@ class GoToPoseNode(Node):
         ekf_active = self.ctrl.last_ekf_t > 0.0 and (now - self.ctrl.last_ekf_t) < 0.6
         payload = {
             'active': self.ctrl.active,
+            'w_max': self.ctrl.w_max,
             'phase': self.ctrl.phase,
             'status': self.ctrl.status,
             'x': round(mx, 4),

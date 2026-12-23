@@ -164,6 +164,18 @@ ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=false target
 # Task 2 (hardware-validated fast mode; active_lane:=0 auto-detects R/L from 3-tape BEV; optional v_cruise / v_switch overrides)
 ros2 launch amr_robot real.launch.py mode:=fast enable_lane_switch:=true target_distance_m:=10.02 active_lane:=0 obstacle_detect_dist_m:=1.08 obstacle_clear_dist_m:=1.28 v_cruise:=0.80 v_switch:=0.65
 ```
+
+#### Run control
+
+- **Race setup** shows the selected preset. Editing a parameter clears the highlight when the settings no longer match a preset. Selecting a preset again restores its speeds and distances.
+- **Camera check** starts a preview with the motors off. **Launch run** stops the preview before starting the race. **Cancel** or **Space** cancels a pending launch. Space also sends E-STOP while the window has focus.
+- **Manual drive** opens the wall map and driving controls. Switching back to Race setup disarms manual drive. The bridge can stay active until stopped or replaced by a race.
+- **Turn** sets rotation speed in rad/s. **A** / **Left** turns counterclockwise (CCW, positive) and **D** / **Right** turns clockwise (CW, negative). Changes apply during held or latched turns. Press **X** to stop. Compare the command with the EKF or wheel encoder (ENC) estimate. For Go-To, Turn sets an upper limit (clamped to `0.35–1.80 rad/s` so the 4WD chassis does not stall). The Pi needs the updated `goto_pose_node` for live limit changes.
+- **Pi tools** contains the remote workspace path and ROS cleanup command. Use **Test SSH** to check the selected host.
+- **Console** and **Scorecard** share a resizable panel below the map. Race mode uses SSH updates and limits the sensor readings available for CSV logging. Enabling live video switches off race mode.
+
+#### Hardware references
+
 - **ESP32 Firmware:** Flash `esp32_firmware/amr_esp32_firmware/amr_esp32_firmware.ino` via Arduino IDE or `arduino-cli` on Pi (see [esp32_firmware/README.md](esp32_firmware/README.md)).
 - **Hardware Calibration Checklist (Camera, IMU, ToF, Encoders):** See [hardware/README.md](hardware/README.md).
 - **Documentation & Validation:** [Complete Run Manual](docs/RUN_MANUAL.md) · [Hardware GUI Calibration Guide](docs/HW_GUI_CALIBRATION_GUIDE.md) · [Task 1 Hardware Report](docs/hardware_validation/TASK1_HARDWARE_VALIDATION_REPORT.md) · [Task 2 Hardware Report](docs/hardware_validation/TASK2_HARDWARE_VALIDATION_REPORT.md) · [Arabic Viva Guide (PDF)](docs/MCT443s_AMR_Complete_Guide_Arabic.pdf) · [MATHEMATICAL_MODELING_AND_ARCHITECTURE.md](docs/MATHEMATICAL_MODELING_AND_ARCHITECTURE.md) · [SIMULATION_RESULTS_AND_ANALYSIS.md](docs/simulation/SIMULATION_RESULTS_AND_ANALYSIS.md) · [VALIDATION_REPORT.md](docs/urdf/VALIDATION_REPORT.md)
