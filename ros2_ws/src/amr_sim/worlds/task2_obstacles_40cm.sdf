@@ -1,0 +1,414 @@
+<?xml version="1.0"?>
+<!--
+  MCT443s AMR — Task 2: Obstacle Avoidance with Lane Switching World (Gazebo Harmonic / SDF 1.9)
+
+  Geometry (ROS REP-103: +X forward, +Y left, +Z up):
+    - Indoor robotics testing hall: 16.0 m (X in [-2.0, 14.0]) x 5.2 m (Y in [-2.4, +2.8])
+    - Two straight 0.40 m lanes: 10.0 m long (x in [0.0, 10.0] m, with 0.20 m lead-in/out)
+    - Right lane center: y =  0.00 m (bounded by y = -0.20 m and y = +0.20 m)
+    - Left  lane center: y = +0.40 m (bounded by y = +0.20 m and y = +0.60 m)
+    - Lane tape: solid 0.02 m wide matte black electrical tape (visual-only, no collision step)
+    - Obstacles (0.22 m x 0.40 m x 0.25 m full-lane cardboard boxes matching physical hardware, static with collision for ToF LiDAR):
+        * obstacle_1_right_4m: Right lane (y =  0.00 m) at x = 4.0 m
+        * obstacle_2_left_8m:  Left  lane (y = +0.40 m) at x = 8.0 m
+    - Robot spawn: x = 0.0, y = 0.0, yaw = 0.0 (centered in right lane)
+    - External start (green, x = 0.0) & finish (red, x = 10.0) side markers + Finish Arch at x = 10.15 m
+-->
+<sdf version="1.9">
+  <world name="task2_obstacles_40cm_world">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <gravity>0 0 -9.81</gravity>
+
+    <scene>
+      <ambient>0.68 0.68 0.68 1</ambient>
+      <background>0.84 0.89 0.94 1</background>
+      <shadows>true</shadows>
+      <grid>false</grid>
+    </scene>
+
+    <!-- Main overhead directional illumination -->
+    <light type="directional" name="hall_overhead_sun">
+      <cast_shadows>true</cast_shadows>
+      <visualize>false</visualize>
+      <pose>5 0.2 8 0 0 0</pose>
+      <diffuse>0.75 0.75 0.74 1</diffuse>
+      <specular>0.12 0.12 0.12 1</specular>
+      <attenuation>
+        <range>100</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.15 0.10 -0.98</direction>
+    </light>
+
+    <!-- Soft indoor fill lights along the 10 m hall (no harsh shadows on tape) -->
+    <light type="point" name="hall_fill_1">
+      <cast_shadows>false</cast_shadows>
+      <visualize>false</visualize>
+      <pose>2.0 0.2 2.60 0 0 0</pose>
+      <diffuse>0.42 0.42 0.40 1</diffuse>
+      <specular>0.05 0.05 0.05 1</specular>
+      <attenuation>
+        <range>14</range>
+        <constant>0.5</constant>
+        <linear>0.08</linear>
+        <quadratic>0.01</quadratic>
+      </attenuation>
+    </light>
+    <light type="point" name="hall_fill_2">
+      <cast_shadows>false</cast_shadows>
+      <visualize>false</visualize>
+      <pose>8.0 0.2 2.60 0 0 0</pose>
+      <diffuse>0.42 0.42 0.40 1</diffuse>
+      <specular>0.05 0.05 0.05 1</specular>
+      <attenuation>
+        <range>14</range>
+        <constant>0.5</constant>
+        <linear>0.08</linear>
+        <quadratic>0.01</quadratic>
+      </attenuation>
+    </light>
+
+    <!-- Base collision ground plane -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>40 40</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>1.0</mu>
+                <mu2>1.0</mu2>
+              </ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="outer_ground">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>40 40</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.72 0.73 0.72 1</ambient>
+            <diffuse>0.72 0.73 0.72 1</diffuse>
+            <specular>0.02 0.02 0.02 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Open-Top University Robotics Testing Arena (Tiled Floor, Low Perimeter Walls, Baseboards, Columns) -->
+    <model name="robotics_lab_hall">
+      <static>true</static>
+      <link name="hall_link">
+        <!-- Tiled hall floor (visual-only, 16.0 m x 5.2 m, 0.5 m square tiles) -->
+        <visual name="tiled_floor">
+          <pose>6.0 0.20 0.0002 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry>
+            <box>
+              <size>16.0 5.2 0.0004</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.92 0.92 0.92 1</ambient>
+            <diffuse>0.95 0.95 0.95 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_floor_tiles.png</albedo_map>
+                <roughness>0.85</roughness>
+                <metalness>0.02</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <!-- Open-Top Low Perimeter Arena Walls (1.10 m tall for clear top/angled viewing) -->
+        <collision name="wall_right_col">
+          <pose>6.0 -2.475 0.55 0 0 0</pose>
+          <geometry><box><size>16.30 0.15 1.10</size></box></geometry>
+        </collision>
+        <visual name="wall_right_vis">
+          <pose>6.0 -2.475 0.55 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>16.30 0.15 1.10</size></box></geometry>
+          <material>
+            <ambient>0.90 0.90 0.90 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_wall.png</albedo_map>
+                <roughness>0.90</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <collision name="wall_left_col">
+          <pose>6.0 2.875 0.55 0 0 0</pose>
+          <geometry><box><size>16.30 0.15 1.10</size></box></geometry>
+        </collision>
+        <visual name="wall_left_vis">
+          <pose>6.0 2.875 0.55 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>16.30 0.15 1.10</size></box></geometry>
+          <material>
+            <ambient>0.90 0.90 0.90 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_wall.png</albedo_map>
+                <roughness>0.90</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <collision name="wall_back_col">
+          <pose>-2.075 0.20 0.55 0 0 0</pose>
+          <geometry><box><size>0.15 5.20 1.10</size></box></geometry>
+        </collision>
+        <visual name="wall_back_vis">
+          <pose>-2.075 0.20 0.55 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.15 5.20 1.10</size></box></geometry>
+          <material>
+            <ambient>0.90 0.90 0.90 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_wall.png</albedo_map>
+                <roughness>0.90</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <collision name="wall_far_col">
+          <pose>14.075 0.20 0.55 0 0 0</pose>
+          <geometry><box><size>0.15 5.20 1.10</size></box></geometry>
+        </collision>
+        <visual name="wall_far_vis">
+          <pose>14.075 0.20 0.55 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.15 5.20 1.10</size></box></geometry>
+          <material>
+            <ambient>0.90 0.90 0.90 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/lab_wall.png</albedo_map>
+                <roughness>0.90</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+
+        <!-- Dark slate baseboards -->
+        <visual name="baseboard_right">
+          <pose>6.0 -2.39 0.06 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>16.0 0.02 0.12</size></box></geometry>
+          <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
+        </visual>
+        <visual name="baseboard_left">
+          <pose>6.0 2.79 0.06 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>16.0 0.02 0.12</size></box></geometry>
+          <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
+        </visual>
+        <visual name="baseboard_back">
+          <pose>-1.99 0.20 0.06 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.02 5.20 0.12</size></box></geometry>
+          <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
+        </visual>
+        <visual name="baseboard_far">
+          <pose>13.99 0.20 0.06 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.02 5.20 0.12</size></box></geometry>
+          <material><ambient>0.18 0.21 0.25 1</ambient><diffuse>0.22 0.26 0.31 1</diffuse></material>
+        </visual>
+
+        <!-- Low arena wall posts every 4 m (x = 0, 4, 8, 12 m) for depth & distance cues -->
+        <visual name="col_r_0"><pose>0.0 -2.34 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_4"><pose>4.0 -2.34 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_8"><pose>8.0 -2.34 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_r_12"><pose>12.0 -2.34 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+
+        <visual name="col_l_0"><pose>0.0 2.74 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_4"><pose>4.0 2.74 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_8"><pose>8.0 2.74 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+        <visual name="col_l_12"><pose>12.0 2.74 0.55 0 0 0</pose><cast_shadows>false</cast_shadows><geometry><box><size>0.20 0.12 1.10</size></box></geometry><material><ambient>0.76 0.78 0.80 1</ambient><diffuse>0.80 0.82 0.84 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- Task 2 Two-Lane Black Electrical Tape Markings & Finish Arch (visual-only) -->
+    <model name="task2_lane_markings">
+      <static>true</static>
+      <link name="tape_link">
+        <!-- Right outer boundary tape: y = -0.20 m -->
+        <visual name="tape_right_outer">
+          <pose>5.0 -0.20 0.0010 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>10.40 0.02 0.001</size></box></geometry>
+          <material>
+            <ambient>0.03 0.03 0.03 1</ambient>
+            <diffuse>0.04 0.04 0.04 1</diffuse>
+            <specular>0.08 0.08 0.08 1</specular>
+          </material>
+        </visual>
+
+        <!-- Center divider tape: y = +0.20 m -->
+        <visual name="tape_center_divider">
+          <pose>5.0 0.20 0.0010 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>10.40 0.02 0.001</size></box></geometry>
+          <material>
+            <ambient>0.03 0.03 0.03 1</ambient>
+            <diffuse>0.04 0.04 0.04 1</diffuse>
+            <specular>0.08 0.08 0.08 1</specular>
+          </material>
+        </visual>
+
+        <!-- Left outer boundary tape: y = +0.60 m -->
+        <visual name="tape_left_outer">
+          <pose>5.0 0.60 0.0010 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>10.40 0.02 0.001</size></box></geometry>
+          <material>
+            <ambient>0.03 0.03 0.03 1</ambient>
+            <diffuse>0.04 0.04 0.04 1</diffuse>
+            <specular>0.08 0.08 0.08 1</specular>
+          </material>
+        </visual>
+
+        <!-- External Start markers at x = 0.0 m (outside track so CV is unaffected) -->
+        <visual name="start_marker_right">
+          <pose>0.0 -0.34 0.0010 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.04 0.12 0.001</size></box></geometry>
+          <material><ambient>0.10 0.65 0.20 1</ambient><diffuse>0.10 0.72 0.22 1</diffuse></material>
+        </visual>
+        <visual name="start_marker_left">
+          <pose>0.0 0.74 0.0010 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.04 0.12 0.001</size></box></geometry>
+          <material><ambient>0.10 0.65 0.20 1</ambient><diffuse>0.10 0.72 0.22 1</diffuse></material>
+        </visual>
+
+        <!-- External Finish markers at x = 10.0 m -->
+        <visual name="finish_marker_right">
+          <pose>10.0 -0.34 0.0010 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.04 0.12 0.001</size></box></geometry>
+          <material><ambient>0.75 0.12 0.12 1</ambient><diffuse>0.82 0.15 0.15 1</diffuse></material>
+        </visual>
+        <visual name="finish_marker_left">
+          <pose>10.0 0.74 0.0010 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.04 0.12 0.001</size></box></geometry>
+          <material><ambient>0.75 0.12 0.12 1</ambient><diffuse>0.82 0.15 0.15 1</diffuse></material>
+        </visual>
+
+        <!-- Finish Gate Arch at x = 10.15 m (visual-only, well clear of robot & ToF cone) -->
+        <visual name="finish_post_right">
+          <pose>10.15 -0.75 0.575 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.05 0.05 1.15</size></box></geometry>
+          <material><ambient>0.25 0.28 0.32 1</ambient><diffuse>0.32 0.35 0.40 1</diffuse></material>
+        </visual>
+        <visual name="finish_post_left">
+          <pose>10.15 1.15 0.575 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.05 0.05 1.15</size></box></geometry>
+          <material><ambient>0.25 0.28 0.32 1</ambient><diffuse>0.32 0.35 0.40 1</diffuse></material>
+        </visual>
+        <visual name="finish_banner">
+          <pose>10.15 0.20 1.12 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <geometry><box><size>0.06 1.96 0.10</size></box></geometry>
+          <material><ambient>0.75 0.14 0.14 1</ambient><diffuse>0.82 0.16 0.16 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Obstacle 1: Textured cardboard box in Right lane (y = 0.0 m) at x = 4.0 m -->
+    <model name="obstacle_1_right_4m">
+      <static>true</static>
+      <pose>4.0 0.0 0.125 0 0 0</pose>
+      <link name="box_link">
+        <collision name="collision">
+          <geometry><box><size>0.22 0.40 0.25</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.22 0.40 0.25</size></box></geometry>
+          <material>
+            <ambient>0.85 0.85 0.85 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <specular>0.08 0.08 0.08 1</specular>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/cardboard_box.png</albedo_map>
+                <roughness>0.82</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Obstacle 2: Textured cardboard box in Left lane (y = +0.40 m) at x = 8.0 m -->
+    <model name="obstacle_2_left_8m">
+      <static>true</static>
+      <pose>8.0 0.40 0.125 0 0 0</pose>
+      <link name="box_link">
+        <collision name="collision">
+          <geometry><box><size>0.22 0.40 0.25</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.22 0.40 0.25</size></box></geometry>
+          <material>
+            <ambient>0.85 0.85 0.85 1</ambient>
+            <diffuse>0.92 0.92 0.92 1</diffuse>
+            <specular>0.08 0.08 0.08 1</specular>
+            <pbr>
+              <metal>
+                <albedo_map>package://amr_sim/worlds/textures/cardboard_box.png</albedo_map>
+                <roughness>0.82</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

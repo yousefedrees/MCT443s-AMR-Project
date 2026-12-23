@@ -23,6 +23,8 @@ def _launch_gazebo_world(context, sim_share: str, ros_gz_sim_share: str):
     task_worlds = {
         '1': os.path.join(sim_share, 'worlds', 'task1_lane.sdf'),
         '2': os.path.join(sim_share, 'worlds', 'task2_obstacles.sdf'),
+        '2_40cm': os.path.join(sim_share, 'worlds', 'task2_obstacles_40cm.sdf'),
+        '2_shifted': os.path.join(sim_share, 'worlds', 'task2_obstacles_shifted.sdf'),
         'empty': os.path.join(sim_share, 'worlds', 'empty.sdf'),
     }
     if task_val not in task_worlds:
@@ -54,7 +56,12 @@ def generate_launch_description() -> LaunchDescription:
     rviz_config = os.path.join(sim_share, 'rviz', 'sim_demo.rviz')
 
     mode = LaunchConfiguration('mode')
+    profile = LaunchConfiguration('profile')
     task = LaunchConfiguration('task')
+    active_lane = LaunchConfiguration('active_lane')
+    target_distance_m = LaunchConfiguration('target_distance_m')
+    v_cruise = LaunchConfiguration('v_cruise')
+    v_switch = LaunchConfiguration('v_switch')
     enable_ekf = LaunchConfiguration('enable_ekf')
     enable_viz = LaunchConfiguration('enable_viz')
     rviz = LaunchConfiguration('rviz')
@@ -64,9 +71,20 @@ def generate_launch_description() -> LaunchDescription:
     spawn_z = LaunchConfiguration('spawn_z')
     spawn_yaw = LaunchConfiguration('spawn_yaw')
 
-    enable_lane_switch = PythonExpression(["'true' if '", task, "'.strip() == '2' else 'false'"])
-    obstacle_detect_dist_m = PythonExpression(["'1.00' if '", task, "'.strip() == '2' else '0.60'"])
-    obstacle_clear_dist_m = PythonExpression(["'1.10' if '", task, "'.strip() == '2' else '0.80'"])
+    enable_lane_switch = PythonExpression([
+        "'true' if '", task, "'.strip().lower().startswith('2') else 'false'"
+    ])
+    obstacle_detect_dist_m = PythonExpression([
+        "'1.00' if '", task, "'.strip().lower().startswith('2') else '0.60'"
+    ])
+    obstacle_clear_dist_m = PythonExpression([
+        "'1.10' if '", task, "'.strip().lower().startswith('2') else '0.80'"
+    ])
+    control_config_file = PythonExpression([
+        "'' if '", profile, "'.strip().lower() == 'hw' else (",
+        f"'{os.path.join(sim_share, 'config')}/'",
+        " + ('sim_fast_mode.yaml' if '", mode, "'.strip().lower() == 'fast' else 'sim_safe_mode.yaml'))"
+    ])
 
     existing_gz_path = os.environ.get('GZ_SIM_RESOURCE_PATH', '')
     gz_paths = [p for p in [robot_share_parent, sim_share_parent, existing_gz_path] if p]
@@ -81,12 +99,37 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             'mode',
             default_value='safe',
-            description='Control speed profile: safe or fast',
+            description='Control speed profile: safe (0.55/0.36 m/s) or fast (0.80/0.65 m/s)',
+        ),
+        DeclareLaunchArgument(
+            'profile',
+            default_value='sim',
+            description='Parameter set: sim (amr_sim/config/sim_*_mode.yaml) or hw (amr_robot/config/*_mode.yaml)',
         ),
         DeclareLaunchArgument(
             'task',
             default_value='1',
-            description='Simulation track world: 1 (single-lane), 2 (two-lane obstacles), or empty',
+            description='Simulation track world: 1, 2 (22 cm obs), 2_40cm (40 cm HW-equivalent obs), 2_shifted (3.2/7.1 m), or empty',
+        ),
+        DeclareLaunchArgument(
+            'active_lane',
+            default_value='1',
+            description='Initial starting lane (+1 = Right lane, -1 = Left lane, 0 = auto-detect in Task 2)',
+        ),
+        DeclareLaunchArgument(
+            'target_distance_m',
+            default_value='10.02',
+            description='Course finish distance [m] (default 10.02 m competition track)',
+        ),
+        DeclareLaunchArgument(
+            'v_cruise',
+            default_value='-1.0',
+            description='Optional override for cruise speed [m/s] (<=0 uses profile YAML default)',
+        ),
+        DeclareLaunchArgument(
+            'v_switch',
+            default_value='-1.0',
+            description='Optional override for lane-switch speed [m/s] (<=0 uses profile YAML default)',
         ),
         DeclareLaunchArgument(
             'enable_ekf',
@@ -193,6 +236,11 @@ def generate_launch_description() -> LaunchDescription:
                 'enable_ekf': enable_ekf,
                 'enable_viz': enable_viz,
                 'enable_lane_switch': enable_lane_switch,
+                'active_lane': active_lane,
+                'target_distance_m': target_distance_m,
+                'v_cruise': v_cruise,
+                'v_switch': v_switch,
+                'control_config_file': control_config_file,
                 'obstacle_detect_dist_m': obstacle_detect_dist_m,
                 'obstacle_clear_dist_m': obstacle_clear_dist_m,
             }.items(),

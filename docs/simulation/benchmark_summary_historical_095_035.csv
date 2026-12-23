@@ -1,0 +1,9 @@
+run_id,task,mode,status,completion_time_s,final_gt_x_m,final_gt_y_m,final_gt_yaw_deg,outer_tape_touches,wheel_y_min_m,wheel_y_max_m,sw1_overshoot_mm,sw2_overshoot_mm,obs1_clearance_m,obs2_clearance_m,lat_rmse_mm,ekf_pos_rmse_mm,raw_odom_pos_rmse_mm,ekf_yaw_rmse_deg,viz_markers_msgs
+task1_safe_ref,1,safe,FINISHED,28.86,10.0316,-0.0,-0.22,0,-0.1479,0.1483,,,,,0.6,6.35,2.77,0.011,289
+task2_safe_ref,2,safe,FINISHED,33.579,10.0328,0.0024,0.08,0,-0.1675,0.5683,6.9,1.5,0.1339,0.1266,1.58,14.81,82.23,0.246,313
+task1_fast_run1,1,fast,FINISHED,10.94,10.0383,0.0035,0.43,0,-0.1477,0.1516,,,,,2.61,18.65,7.46,0.01,109
+task1_fast_run2,1,fast,FINISHED,10.92,10.0358,0.0035,0.46,0,-0.1478,0.1517,,,,,2.7,17.25,7.75,0.012,110
+task1_fast_run3,1,fast,FINISHED,10.942,10.0396,0.0035,0.44,0,-0.1477,0.1516,,,,,2.6,16.75,7.26,0.011,109
+task2_fast_run1,2,fast,FINISHED,13.139,10.0369,-0.0016,0.38,0,-0.1612,0.5669,6.0,2.0,0.0771,0.0676,5.12,19.31,92.52,0.272,131
+task2_fast_run2,2,fast,FINISHED,13.14,10.0385,-0.0017,0.31,0,-0.1612,0.5668,6.0,2.0,0.0653,0.0676,4.99,19.22,91.78,0.31,131
+task2_fast_run3,2,fast,FINISHED,13.141,10.0385,-0.0019,0.28,0,-0.1611,0.5668,5.9,2.1,0.0773,0.0673,5.09,18.95,92.16,0.312,131

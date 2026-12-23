@@ -25,6 +25,28 @@ def test_task_worlds_geometry_and_obstacles():
     assert abs(p1[0] - 4.0) < 1e-6 and abs(p1[1] - 0.0) < 1e-6
     assert abs(p2[0] - 8.0) < 1e-6 and abs(p2[1] - 0.40) < 1e-6
 
+    # Hardware-equivalent 40 cm obstacles world & shifted-position sensor-trigger world
+    t2_40_path = os.path.join(sim_share, 'worlds', 'task2_obstacles_40cm.sdf')
+    t2_sh_path = os.path.join(sim_share, 'worlds', 'task2_obstacles_shifted.sdf')
+    assert os.path.isfile(t2_40_path) and os.path.isfile(t2_sh_path)
+    root40 = ET.parse(t2_40_path).getroot()
+    sz40 = root40.find('.//model[@name="obstacle_1_right_4m"]//collision//box/size')
+    assert sz40 is not None and abs(float(sz40.text.split()[1]) - 0.40) < 1e-6
+    rootsh = ET.parse(t2_sh_path).getroot()
+    p1s = [float(x) for x in rootsh.find('.//model[@name="obstacle_1_right_shifted"]/pose').text.split()]
+    p2s = [float(x) for x in rootsh.find('.//model[@name="obstacle_2_left_shifted"]/pose').text.split()]
+    assert abs(p1s[0] - 3.2) < 1e-6 and abs(p2s[0] - 7.1) < 1e-6
+
+    # Dedicated simulation control profiles matching finalized speeds
+    for fname, exp_vc, exp_vs in (('sim_safe_mode.yaml', 0.55, 0.36), ('sim_fast_mode.yaml', 0.80, 0.65)):
+        cfg_path = os.path.join(sim_share, 'config', fname)
+        assert os.path.isfile(cfg_path)
+        with open(cfg_path, 'r', encoding='utf-8') as f:
+            params = yaml.safe_load(f)['control_node']['ros__parameters']
+        assert abs(params['v_cruise'] - exp_vc) < 1e-6
+        assert abs(params['v_switch'] - exp_vs) < 1e-6
+        assert params['hard_estop_dist_m'] > 0.0
+
 
 def test_gz_bridge_frozen_contract():
     sim_share = get_package_share_directory('amr_sim')
