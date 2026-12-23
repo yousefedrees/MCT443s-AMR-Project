@@ -1281,7 +1281,8 @@ class HardwareStudioWindow(QMainWindow):
             ws = self.txt_pi_ws.text().strip()
             dds_env = _build_remote_dds_exports(host)
             remote_sh = f'{dds_env} && source /opt/ros/jazzy/setup.bash && source {ws}/install/setup.bash && {ros_cmd}'
-            cmd = ['ssh', '-tt', '-o', 'ConnectTimeout=5', host, f'bash -lc {shlex.quote(remote_sh)}']
+            cmd = ['ssh', '-tt', '-o', 'ConnectTimeout=5', '-o', 'StrictHostKeyChecking=accept-new',
+                   host, f'bash -lc {shlex.quote(remote_sh)}']
         else:
             local_sh = (
                 f'source /opt/ros/jazzy/setup.bash && '
@@ -1387,13 +1388,21 @@ class HardwareStudioWindow(QMainWindow):
         self._append_log(f'[SSH] Testing connection to {host}...')
         def _t():
             r = subprocess.run(
-                ['ssh', '-o', 'ConnectTimeout=4', '-o', 'BatchMode=yes', host, 'hostname && uname -m'],
+                ['ssh', '-o', 'ConnectTimeout=4', '-o', 'BatchMode=yes',
+                 '-o', 'StrictHostKeyChecking=accept-new', host, 'hostname && uname -m'],
                 capture_output=True, text=True,
             )
             if r.returncode == 0:
                 self.log_signal.emit(f'[SSH] Connected OK: {r.stdout.strip().replace(chr(10), " / ")}')
             else:
-                self.log_signal.emit(f'[SSH] Failed ({r.returncode}): {r.stderr.strip()}')
+                err = r.stderr.strip()
+                self.log_signal.emit(f'[SSH] Failed ({r.returncode}): {err}')
+                if 'agent refused operation' in err or 'Permission denied (publickey' in err:
+                    self.log_signal.emit(
+                        '[SSH] Hint: Your SSH key is locked by a passphrase. In a terminal run '
+                        '`ssh-add ~/.ssh/id_ed25519` (unlock for this session) or '
+                        '`ssh-keygen -p -f ~/.ssh/id_ed25519` (set empty passphrase for permanent passwordless SSH).'
+                    )
         threading.Thread(target=_t, daemon=True).start()
 
     def sync_configs_to_pi(self) -> None:
@@ -1407,7 +1416,7 @@ class HardwareStudioWindow(QMainWindow):
         ]
         self._append_log(f'[Sync] Pushing {len(files)} YAML configs -> {dest}')
         def _s():
-            r = subprocess.run(['scp', '-o', 'ConnectTimeout=5', *files, dest], capture_output=True, text=True)
+            r = subprocess.run(['scp', '-o', 'ConnectTimeout=5', '-o', 'StrictHostKeyChecking=accept-new', *files, dest], capture_output=True, text=True)
             if r.returncode == 0:
                 self.log_signal.emit('[Sync] All YAML configs synced to Raspberry Pi 4!')
             else:
@@ -1420,7 +1429,7 @@ class HardwareStudioWindow(QMainWindow):
         src = f'{host}:{ws}/src/amr_robot/config/*.yaml'
         self._append_log(f'[Sync] Pulling YAML configs from {src} -> {self.cfg_dir}')
         def _p():
-            r = subprocess.run(['scp', '-o', 'ConnectTimeout=5', src, self.cfg_dir + '/'], capture_output=True, text=True)
+            r = subprocess.run(['scp', '-o', 'ConnectTimeout=5', '-o', 'StrictHostKeyChecking=accept-new', src, self.cfg_dir + '/'], capture_output=True, text=True)
             if r.returncode == 0:
                 self.log_signal.emit('[Sync] Pulled YAML configs from Raspberry Pi 4!')
             else:

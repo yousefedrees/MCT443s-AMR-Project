@@ -150,7 +150,7 @@ def test_live_rotation_and_stop(window, drive, index, label, sign):
     button = window.teleop_btns[index]
     assert button.text().endswith(label)
     QTest.mousePress(button, Qt.LeftButton)
-    assert published_turn(drive) == sign * 0.80
+    assert published_turn(drive) == sign * 2.00
     window.spn_man_w.setValue(0.15)
     assert published_turn(drive) == sign * 0.15
     QTest.mouseRelease(button, Qt.LeftButton)
@@ -158,8 +158,8 @@ def test_live_rotation_and_stop(window, drive, index, label, sign):
 
     window.chk_latch_teleop.click()
     button.click()
-    window.spn_man_w.setValue(1.80)
-    assert published_turn(drive) == sign * 1.80
+    window.spn_man_w.setValue(3.50)
+    assert published_turn(drive) == sign * 3.50
     window.spn_man_w.setFocus()
     QTest.keyClick(window.spn_man_w, Qt.Key_X)
     window.spn_man_w.setValue(1.00)

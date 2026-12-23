@@ -74,7 +74,13 @@
 #define FR_ENC_SIGN            (+1)   // M4 (Front-Right)
 
 // --- Robot Kinematics & Encoder Geometry (match robot_physical_parameters.yaml / encoder_calib.yaml) ---
-#define WHEEL_RADIUS_M         0.04157f  // Calibrated effective loaded radius (2.00 m physical drive; nominal 0.0420 m)
+// NOTE on WHEEL_RADIUS_M (0.04157 m) vs. encoder_calib.yaml (r_L=0.042322 m, r_R=0.042342 m):
+//   No double calibration occurs! ESP32 transmits raw polarity-normalized encoder ticks in TEL, and
+//   ROS 2 esp32_bridge_node integrates /wheel/odom_unfiltered directly from raw ticks using
+//   encoder_calib.yaml (validated to -1 cm over 8.0 m). WHEEL_RADIUS_M here is paired strictly
+//   with HIWONDER_CMD_PER_RPM (0.228) for internal wheel speed feedforward/trim; both are kept
+//   together to preserve the hardware-validated motor speed scaling.
+#define WHEEL_RADIUS_M         0.04157f  // Paired with HIWONDER_CMD_PER_RPM=0.228 (ROS odom uses raw ticks + encoder_calib.yaml)
 #define WHEEL_SEPARATION_M     0.2570f   // Nominal 4WD geometric track width (with 30 mm couplers)
 #define EFFECTIVE_TRACK_WIDTH_M 0.4289f  // Calibrated 4WD rolling effective track width (rolling arc vs calibrated IMU)
 #define WHEELBASE_M            0.1800f   // 4WD front-to-rear axle distance
@@ -106,6 +112,16 @@
 #define GYRO_CMD_LEAD_S        0.15f     // Pure feedforward lead on dw_cmd/dt [s] (140 ms turn-in from Run #3)
 #define GYRO_CMD_LEAD_MAX      1.20f     // Strong initial turn-in punch without saturating Hiwonder
 #define GYRO_Z_BIAS_INIT       (-0.060f) // Initial raw gz bias [rad/s] from imu_calib.yaml (auto-refined at rest)
+
+// --- In-Place Turn (|v_cmd| < 0.05 m/s) Anti-Scrub Boost (leaves rolling Task 1/2 untouched) ---
+#define INPLACE_V_THRESH_MPS     0.05f   // Activate in-place boost only when linear velocity cmd ~ 0
+#define INPLACE_GYRO_YAW_KP      0.90f   // Stronger gyro P gain to overcome 4WD static lateral scrub
+#define INPLACE_GYRO_YAW_KI      2.50f   // Bounded gyro integral [rad/s per rad] to hold target w_cmd
+#define INPLACE_GYRO_YAW_I_MAX   3.00f   // Anti-windup clamp on gyro integral [rad/s]
+#define INPLACE_MAX_W_EFF        5.50f   // Allow boosted w_eff during pure in-place turns [rad/s]
+#define INPLACE_MAX_DV_MPS       1.08f   // Full 250 RPM wheel differential ceiling during in-place turn
+#define INPLACE_WHEEL_KP         45.0f   // Stronger per-wheel anti-stall trim on heavily-loaded wheels
+#define INPLACE_HIWONDER_MAX_CMD 100     // Full Hiwonder 0x33 torque headroom during in-place turns
 
 // --- MPU6050 IMU Configuration (I2C 0x68) ---
 #define MPU6050_I2C_ADDR       0x68

@@ -2416,7 +2416,7 @@ class RunMonitorWindow(QMainWindow):
 
         spd_row = QHBoxLayout()
         self.spn_man_v = self._spin(0.08, 0.74, 0.05, 0.30, ' m/s')
-        self.spn_man_w = self._spin(MIN_TURN_RADPS, MAX_TURN_RADPS, 0.10, 0.80, ' rad/s')
+        self.spn_man_w = self._spin(MIN_TURN_RADPS, MAX_TURN_RADPS, 0.20, 2.00, ' rad/s')
         self.spn_man_w.setToolTip(
             f'Manual rotation rate or Go-To angular speed limit (Go-To floor {MIN_GOTO_TURN_RADPS:.2f} rad/s). '
             'Positive is CCW. Skid-steer breakaway on floor is ~0.42 rad/s.'
@@ -2968,6 +2968,7 @@ class RunMonitorWindow(QMainWindow):
             )
             cmd = [
                 'ssh', '-tt', '-o', 'ConnectTimeout=5',
+                '-o', 'StrictHostKeyChecking=accept-new',
                 '-o', 'ServerAliveInterval=3', '-o', 'ServerAliveCountMax=2',
                 host, f'bash -lc {shlex.quote(remote_sh)}',
             ]
@@ -3075,6 +3076,7 @@ class RunMonitorWindow(QMainWindow):
             )
             cmd = [
                 'ssh', '-tt', '-o', 'ConnectTimeout=5',
+                '-o', 'StrictHostKeyChecking=accept-new',
                 '-o', 'ServerAliveInterval=3', '-o', 'ServerAliveCountMax=2',
                 host, f'bash -lc {shlex.quote(remote_sh)}',
             ]
@@ -3130,7 +3132,8 @@ class RunMonitorWindow(QMainWindow):
                         pass
                 if host:
                     subprocess.run(
-                        ['ssh', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes', host, kill_cmd],
+                        ['ssh', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes',
+                         '-o', 'StrictHostKeyChecking=accept-new', host, kill_cmd],
                         capture_output=True, text=True,
                     )
             threading.Thread(target=_kill, daemon=True).start()
@@ -3147,7 +3150,8 @@ class RunMonitorWindow(QMainWindow):
                     'source /opt/ros/jazzy/setup.bash && '
                     'ros2 topic pub --once /estop std_msgs/msg/Bool "{data: true}" >/dev/null 2>&1 || true'
                 )
-                subprocess.run(['ssh', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes', host, f'bash -lc {shlex.quote(sh)}'],
+                subprocess.run(['ssh', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes',
+                                '-o', 'StrictHostKeyChecking=accept-new', host, f'bash -lc {shlex.quote(sh)}'],
                                capture_output=True, text=True)
             threading.Thread(target=_remote_estop, daemon=True).start()
 
@@ -3169,14 +3173,22 @@ class RunMonitorWindow(QMainWindow):
         self._append_log(f'[SSH] Testing {host}...')
         def _t():
             r = subprocess.run(
-                ['ssh', '-o', 'ConnectTimeout=4', '-o', 'BatchMode=yes', host,
+                ['ssh', '-o', 'ConnectTimeout=4', '-o', 'BatchMode=yes',
+                 '-o', 'StrictHostKeyChecking=accept-new', host,
                  'hostname && ip -brief addr show wlan0 && ls /dev/ttyUSB* 2>/dev/null || true'],
                 capture_output=True, text=True,
             )
             if r.returncode == 0:
                 self.log_signal.emit('[SSH] OK: ' + ' | '.join(line.strip() for line in r.stdout.splitlines() if line.strip()))
             else:
-                self.log_signal.emit(f'[SSH] Failed ({r.returncode}): {r.stderr.strip()}')
+                err = r.stderr.strip()
+                self.log_signal.emit(f'[SSH] Failed ({r.returncode}): {err}')
+                if 'agent refused operation' in err or 'Permission denied (publickey' in err:
+                    self.log_signal.emit(
+                        '[SSH] Hint: Your SSH key is locked by a passphrase. In a terminal run '
+                        '`ssh-add ~/.ssh/id_ed25519` (unlock for this session) or '
+                        '`ssh-keygen -p -f ~/.ssh/id_ed25519` (set empty passphrase for permanent passwordless SSH).'
+                    )
         threading.Thread(target=_t, daemon=True).start()
 
     def kill_remote_ros(self) -> None:
@@ -3185,7 +3197,8 @@ class RunMonitorWindow(QMainWindow):
         host = self._pi_host()
         self._append_log(f'[Pi] Sending clean SIGINT + SIGKILL fallback to any ROS 2 nodes on {host}...')
         def _k():
-            r = subprocess.run(['ssh', '-o', 'ConnectTimeout=4', '-o', 'BatchMode=yes', host, _REMOTE_KILL_CMD],
+            r = subprocess.run(['ssh', '-o', 'ConnectTimeout=4', '-o', 'BatchMode=yes',
+                                '-o', 'StrictHostKeyChecking=accept-new', host, _REMOTE_KILL_CMD],
                                capture_output=True, text=True)
             self.log_signal.emit('[Pi] Remote ROS cleanup complete (all clear).' if r.returncode == 0 else f'[Pi] Cleanup error: {r.stderr.strip()}')
         threading.Thread(target=_k, daemon=True).start()
@@ -3264,6 +3277,7 @@ class RunMonitorWindow(QMainWindow):
             )
             cmd = [
                 'ssh', '-tt', '-o', 'ConnectTimeout=5',
+                '-o', 'StrictHostKeyChecking=accept-new',
                 '-o', 'ServerAliveInterval=3', '-o', 'ServerAliveCountMax=2',
                 host, f'bash -lc {shlex.quote(remote_sh)}',
             ]
@@ -3370,7 +3384,8 @@ class RunMonitorWindow(QMainWindow):
                         pass
                 if host:
                     subprocess.run(
-                        ['ssh', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes', host, _REMOTE_KILL_CMD],
+                        ['ssh', '-o', 'ConnectTimeout=3', '-o', 'BatchMode=yes',
+                         '-o', 'StrictHostKeyChecking=accept-new', host, _REMOTE_KILL_CMD],
                         capture_output=True, text=True,
                     )
             if sync:
